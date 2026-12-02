@@ -129,8 +129,17 @@ export class McpProxy extends EventEmitter {
       });
     }
 
+    this.childProcess.on('error', (err) => {
+      this.isRunning = false;
+      this.session.recordEvent('error', 'system', `MCP Server spawn error: ${err.message}`, {
+        error: err.message
+      });
+      this.emit('error', err);
+    });
+
     this.childProcess.on('exit', (code, signal) => {
       this.isRunning = false;
+      agentRl.close();
       this.session.recordEvent('session_end', 'system', `MCP Server exited with code ${code}`, {
         code,
         signal
@@ -211,21 +220,7 @@ export class McpProxy extends EventEmitter {
 
       // 2. Breakpoint / Step Mode check
       const cost = this.session.getCostEvaluation();
-      let evalResult = await this.breakpointEngine.evaluate(event, cost.contextUsedPct);
-
-      // In step mode, pause on every tool call unless already handled
-      if (this.stepMode && !evalResult.shouldPause) {
-        const stepRule = {
-          id: 'step_mode',
-          enabled: true,
-          type: 'tool_name' as const,
-          pattern: toolName,
-          action: 'pause' as const,
-          description: 'Step-through mode pause'
-        };
-        const tempEngine = new BreakpointEngine([stepRule]);
-        evalResult = await tempEngine.evaluate(event, cost.contextUsedPct);
-      }
+      const evalResult = await this.breakpointEngine.evaluate(event, cost.contextUsedPct, this.stepMode);
 
       if (evalResult.aborted) {
         this.session.recordEvent('error', 'proxy', `Tool call blocked by rule: ${evalResult.hitRule?.pattern}`, {
@@ -246,6 +241,7 @@ export class McpProxy extends EventEmitter {
       }
 
       if (evalResult.modifiedPayload) {
+        msg.params = msg.params || {};
         msg.params.arguments = evalResult.modifiedPayload;
       }
     } else {

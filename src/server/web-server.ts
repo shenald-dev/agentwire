@@ -122,7 +122,14 @@ export class WebServer {
    * Internal HTTP router
    */
   private handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
-    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    let url: URL;
+    try {
+      url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('400 Bad Request');
+      return;
+    }
     const pathname = url.pathname;
     const method = req.method?.toUpperCase();
 
@@ -330,11 +337,20 @@ export class WebServer {
     }
 
     // Static Assets with Path Traversal Protection
-    const safePathname = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    let decodedPathname: string;
+    try {
+      decodedPathname = decodeURIComponent(pathname);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('400 Bad Request');
+      return;
+    }
+    const safePathname = decodedPathname === '/' ? 'index.html' : decodedPathname.replace(/^\/+/, '');
     const resolvedPublicDir = path.resolve(this.publicDir);
     const resolvedFilePath = path.resolve(resolvedPublicDir, safePathname);
+    const relativePath = path.relative(resolvedPublicDir, resolvedFilePath);
 
-    if (!resolvedFilePath.startsWith(resolvedPublicDir)) {
+    if (relativePath === '' || relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
       res.writeHead(403, { 'Content-Type': 'text/plain' });
       res.end('403 Forbidden');
       return;
@@ -392,6 +408,7 @@ export class WebServer {
 
   private readJsonBody(req: http.IncomingMessage, callback: (data: any) => void): void {
     let body = '';
+    req.on('error', () => callback({}));
     req.on('data', (chunk) => (body += chunk));
     req.on('end', () => {
       try {

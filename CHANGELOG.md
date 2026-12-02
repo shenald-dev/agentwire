@@ -5,6 +5,15 @@ All notable changes to **`agentwire`** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Fixed OpenAI legacy secret key detection regex in `SecurityAuditor` (missing closing quantifier brace).
+- Fixed `McpProxy` step-through mode (`--step`) deadlocking on an isolated `BreakpointEngine` instead of pausing/resuming through the active engine, and added child process `error` event handling.
+- Added circular reference protection to `LoopDetector.canonicalize` and guarded period-4 oscillation checks against identical repeats.
+- Hardened `WebServer` static file path containment using URI decoding and `path.relative` checks to block URL-encoded traversal and sibling directory prefix bypasses, plus malformed URL/stream error guards.
+- Prevented unbounded response body buffering for SSE streams in `HttpProxy` and added client request error handling.
+
 ## [0.3.0] - 2026-11-19
 
 ### Flagship Evolution — Security Guardrails, Chaos Studio, SLA Evaluation & Reproduction Generator

@@ -246,3 +246,58 @@ test('HttpProxy: reassembles fragmented SSE chunks across TCP boundaries', async
     await new Promise((r) => upstream.close(r));
   }
 });
+
+test('SecurityAuditor: detects legacy OpenAI sk- keys with T3BlbkFJ marker', () => {
+  const legacyKey = ['sk', '1234567890abcdefghijT3BlbkFJ1234567890abcdefghij'].join('-');
+  const findings = SecurityAuditor.audit({ apiKey: legacyKey });
+  assert.ok(findings.some((f) => f.category === 'secret_leak' && f.matchedPattern === 'OpenAI Secret Key'));
+});
+
+test('LoopDetector: handles circular payloads without stack overflow', () => {
+  const detector = new LoopDetector(2);
+  const circularArgs = { tool: 'test' };
+  circularArgs.self = circularArgs;
+
+  const event = {
+    kind: 'tool_call',
+    payload: { tool: 'search_db', arguments: circularArgs }
+  };
+
+  assert.doesNotThrow(() => {
+    assert.strictEqual(detector.evaluate(event), null);
+    const alert = detector.evaluate(event);
+    assert.ok(alert);
+    assert.strictEqual(alert.type, 'identical_repeat');
+  });
+});
+
+test('WebServer: blocks URL-encoded traversal and sibling prefix directory bypasses', async () => {
+  const session = new WireSession('traversal-hardening-test');
+  const server = new WebServer({
+    session,
+    breakpointEngine: new BreakpointEngine(),
+    port: 0
+  });
+  const actualPort = await server.start();
+
+  const requestPath = (reqPath) =>
+    new Promise((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port: actualPort, path: reqPath, method: 'GET' }, (response) => {
+        let body = '';
+        response.on('data', (c) => (body += c));
+        response.on('end', () => resolve({ status: response.statusCode, body }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+  try {
+    const encodedRes = await requestPath('/%2e%2e%2fpackage.json');
+    assert.strictEqual(encodedRes.status, 403);
+
+    const siblingRes = await requestPath('/%2e%2e%2fpublic-secret/secret.txt');
+    assert.strictEqual(siblingRes.status, 403);
+  } finally {
+    await server.stop();
+  }
+});

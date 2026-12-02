@@ -72,3 +72,65 @@ test('McpProxy: intercepts JSON-RPC messages and records events', async () => {
 
   proxy.stop();
 });
+
+test('McpProxy: stepMode pauses via BreakpointEngine and resumes without deadlock', async () => {
+  const session = new WireSession('MCP Step Mode Test');
+  const breakpointEngine = new BreakpointEngine();
+
+  const mockAgentIn = new PassThrough();
+  const mockAgentOut = new PassThrough();
+
+  const mockServerPath = path.resolve(__dirname, 'fixtures/mock-mcp-server.js');
+
+  const proxy = new McpProxy({
+    session,
+    breakpointEngine,
+    command: process.execPath,
+    args: [mockServerPath],
+    stepMode: true
+  });
+
+  const hitPromise = new Promise((resolve) => {
+    breakpointEngine.once('hit', (hit) => {
+      resolve(hit);
+    });
+  });
+
+  const responsePromise = new Promise((resolve) => {
+    mockAgentOut.on('data', (chunk) => {
+      const line = chunk.toString().trim();
+      if (!line) return;
+      try {
+        const res = JSON.parse(line);
+        if (res.id === 42) {
+          resolve(res);
+        }
+      } catch {
+        // Ignore non-json
+      }
+    });
+  });
+
+  proxy.start(mockAgentIn, mockAgentOut);
+
+  mockAgentIn.write(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: 42,
+      method: 'tools/call',
+      params: { name: 'read_file', arguments: { path: '/step.txt' } }
+    }) + '\n'
+  );
+
+  const hit = await hitPromise;
+  assert.strictEqual(hit.breakpointId, 'step_mode');
+  assert.strictEqual(breakpointEngine.getPendingPauses().length, 1);
+
+  const resumed = breakpointEngine.resumeNext('continue');
+  assert.strictEqual(resumed, true);
+
+  const res = await responsePromise;
+  assert.strictEqual(res.result.content[0].text, 'mock-output');
+
+  proxy.stop();
+});

@@ -28,7 +28,7 @@ export class SecurityAuditor {
   }> = [
     {
       name: 'OpenAI Secret Key',
-      regex: /\b(sk-[a-zA-Z0-9]{20,T3BlbkFJ[a-zA-Z0-9]{20,}|sk-proj-[a-zA-Z0-9_-]{40,})\b/g,
+      regex: /\b(sk-[a-zA-Z0-9]{20,}T3BlbkFJ[a-zA-Z0-9]{20,}|sk-proj-[a-zA-Z0-9_-]{40,})\b/g,
       severity: 'critical',
       maskPrefix: 'sk-proj-'
     },

@@ -26,14 +26,25 @@ export class LoopDetector {
     this.maxHistory = maxHistory;
   }
 
-  public static canonicalize(obj: any): any {
+  public static canonicalize(obj: any, seen = new WeakSet<object>()): any {
     if (obj === null || typeof obj !== 'object') return obj;
-    if (Array.isArray(obj)) return obj.map(LoopDetector.canonicalize);
-    const sorted: Record<string, any> = {};
-    for (const key of Object.keys(obj).sort()) {
-      sorted[key] = LoopDetector.canonicalize(obj[key]);
+    if (obj instanceof Date || obj instanceof RegExp || (typeof Buffer !== 'undefined' && Buffer.isBuffer(obj))) {
+      return obj;
     }
-    return sorted;
+    if (seen.has(obj)) return '[Circular]';
+    seen.add(obj);
+    try {
+      if (Array.isArray(obj)) {
+        return obj.map((item) => LoopDetector.canonicalize(item, seen));
+      }
+      const sorted: Record<string, any> = {};
+      for (const key of Object.keys(obj).sort()) {
+        sorted[key] = LoopDetector.canonicalize(obj[key], seen);
+      }
+      return sorted;
+    } finally {
+      seen.delete(obj);
+    }
   }
 
   /**
@@ -58,7 +69,7 @@ export class LoopDetector {
             type: 'error_thrashing',
             toolName: event.summary || 'tool_error',
             repeatCount: this.consecutiveErrors,
-            message: `Agent is in error thrashing loop: 3 consecutive tool results failed`
+            message: `Agent is in error thrashing loop: ${this.consecutiveErrors} consecutive tool results failed`
           };
         }
       } else if (event.kind === 'tool_result' && !event.payload?.isError && !event.payload?.error) {
@@ -145,7 +156,9 @@ export class LoopDetector {
     // Check period 4: (A -> B -> C -> D -> A -> B -> C -> D)
     if (len >= 8) {
       const p = 4;
+      const distinctHashes = new Set([h[len - 1].hash, h[len - 2].hash, h[len - 3].hash, h[len - 4].hash]);
       if (
+        distinctHashes.size > 1 &&
         h[len - 1].hash === h[len - 1 - p].hash &&
         h[len - 2].hash === h[len - 2 - p].hash &&
         h[len - 3].hash === h[len - 3 - p].hash &&

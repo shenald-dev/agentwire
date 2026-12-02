@@ -73,6 +73,13 @@ export class HttpProxy extends EventEmitter {
 
   private handleRequest(clientReq: http.IncomingMessage, clientRes: http.ServerResponse): void {
     let body = '';
+    clientReq.on('error', (err) => {
+      this.session.recordEvent('error', 'proxy', `Client request error: ${err.message}`, { error: err.message });
+      if (!clientRes.headersSent) {
+        clientRes.writeHead(400, { 'Content-Type': 'application/json' });
+        clientRes.end(JSON.stringify({ error: `Bad request: ${err.message}` }));
+      }
+    });
     clientReq.on('data', (chunk) => (body += chunk));
 
     clientReq.on('end', async () => {
@@ -189,7 +196,9 @@ export class HttpProxy extends EventEmitter {
           let sseBuffer = '';
           targetRes.on('data', (chunk) => {
             const str = chunk.toString();
-            resBody += str;
+            if (!isSse) {
+              resBody += str;
+            }
             clientRes.write(chunk);
 
             // Live SSE chunk recording with robust line buffering

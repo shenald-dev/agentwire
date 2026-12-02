@@ -60,11 +60,12 @@ export class BreakpointEngine extends EventEmitter {
 
   /**
    * Evaluates an incoming event against all enabled rules.
-   * If a rule matches and action is 'pause', returns a Promise that pauses execution.
+   * If a rule matches and action is 'pause' (or stepMode is enabled), returns a Promise that pauses execution.
    */
   public async evaluate(
     event: WireEvent,
-    contextUsedPct = 0
+    contextUsedPct = 0,
+    stepMode = false
   ): Promise<{
     shouldPause: boolean;
     modifiedPayload?: any;
@@ -186,51 +187,78 @@ export class BreakpointEngine extends EventEmitter {
         }
 
         if (rule.action === 'pause') {
-          const hitId = `hit_${randomUUID().slice(0, 6)}`;
-          event.paused = true;
-
-          const hit: BreakpointHit = {
-            breakpointId: rule.id,
-            event,
-            matchedPattern: rule.pattern,
-            pausedAt: Date.now()
-          };
-
-          this.emit('hit', hit);
-
-          // Return a promise that holds execution until resume() is called
-          const outcome = await new Promise<{ action: 'continue' | 'modify' | 'abort'; payload?: any }>(
-            (resolve) => {
-              this.pendingPauses.set(hitId, {
-                hitId,
-                rule,
-                event,
-                resolve,
-                createdAt: Date.now()
-              });
-            }
-          );
-
-          event.paused = false;
-
-          if (outcome.action === 'abort') {
-            return { shouldPause: true, aborted: true, hitRule: rule };
-          }
-
-          if (outcome.action === 'modify') {
-            return {
-              shouldPause: true,
-              modifiedPayload: outcome.payload,
-              hitRule: rule
-            };
-          }
-
-          return { shouldPause: true, hitRule: rule };
+          return this.pauseOnRule(rule, event);
         }
       }
     }
 
+    if (stepMode) {
+      const toolName = event.payload?.name || event.payload?.tool || 'tool_call';
+      const stepRule: BreakpointRule = {
+        id: 'step_mode',
+        enabled: true,
+        type: 'tool_name',
+        pattern: String(toolName),
+        action: 'pause',
+        description: 'Step-through mode pause'
+      };
+      return this.pauseOnRule(stepRule, event);
+    }
+
     return { shouldPause: false };
+  }
+
+  /**
+   * Holds execution for a matching pause rule until resume() is called
+   */
+  private async pauseOnRule(
+    rule: BreakpointRule,
+    event: WireEvent
+  ): Promise<{
+    shouldPause: boolean;
+    modifiedPayload?: any;
+    aborted?: boolean;
+    hitRule: BreakpointRule;
+  }> {
+    const hitId = `hit_${randomUUID().slice(0, 6)}`;
+    event.paused = true;
+
+    const hit: BreakpointHit = {
+      breakpointId: rule.id,
+      event,
+      matchedPattern: rule.pattern,
+      pausedAt: Date.now()
+    };
+
+    this.emit('hit', hit);
+
+    const outcome = await new Promise<{ action: 'continue' | 'modify' | 'abort'; payload?: any }>(
+      (resolve) => {
+        this.pendingPauses.set(hitId, {
+          hitId,
+          rule,
+          event,
+          resolve,
+          createdAt: Date.now()
+        });
+      }
+    );
+
+    event.paused = false;
+
+    if (outcome.action === 'abort') {
+      return { shouldPause: true, aborted: true, hitRule: rule };
+    }
+
+    if (outcome.action === 'modify') {
+      return {
+        shouldPause: true,
+        modifiedPayload: outcome.payload,
+        hitRule: rule
+      };
+    }
+
+    return { shouldPause: true, hitRule: rule };
   }
 
   /**
