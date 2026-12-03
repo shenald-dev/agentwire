@@ -9,9 +9,10 @@
  ╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝    ╚══╝╚══╝ ╚═╝╚═╝  ╚═╝╚══════╝
 ```
 
-### ⚡ v2.0.0 — The Zero-Trust Firewall, Flight Recorder & Counterfactual Time-Travel Debugger for AI Agents
+<h3>The Zero-Trust Firewall, Flight Recorder &amp; Counterfactual Time-Travel Debugger for AI Agents</h3>
 
 [![Version](https://img.shields.io/badge/Version-2.0.0-00f0ff?style=for-the-badge&labelColor=0d1117)](package.json)
+[![npx Ready](https://img.shields.io/badge/npx-@shenald%2Fagentwire-00d4aa?style=for-the-badge&logo=npm&logoColor=white&labelColor=0d1117)](https://www.npmjs.com/package/@shenald/agentwire)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D18.0.0-339933?style=for-the-badge&logo=node.js&logoColor=white&labelColor=0d1117)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=for-the-badge&logo=typescript&logoColor=white&labelColor=0d1117)](https://www.typescriptlang.org/)
 [![MCP](https://img.shields.io/badge/MCP-2025%20%7C%202026-8b5cf6?style=for-the-badge&labelColor=0d1117)](https://modelcontextprotocol.io/)
@@ -19,39 +20,53 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-00ff88.svg?style=for-the-badge&labelColor=0d1117)](LICENSE)
 
 <p align="center">
-  <b>Stop debugging AI agents through walls of terminal JSON.</b><br/>
+  <b>Stop debugging autonomous AI agents through walls of terminal JSON.</b><br/>
   Enforce Cedar/OPA-style zero-trust tool policies with cryptographic HMAC receipts, verify Ed25519 ETDI tool signatures, record crash-safe JSONL WAL &amp; CoW time-travel branches, detect goal drift, run counterfactual replays, and export OpenTelemetry GenAI 2026 traces.
+</p>
+
+<p align="center">
+  <a href="#-installation--npx-usage">Installation &amp; npx</a> •
+  <a href="#-architecture">Architecture</a> •
+  <a href="#-30-second-quickstarts">Quickstarts</a> •
+  <a href="#-cli-reference">CLI Reference</a> •
+  <a href="#-self-debugging-mcp-server-10-tools">MCP Server</a> •
+  <a href="#-programmatic-typescript--esm-sdk">TypeScript SDK</a> •
+  <a href="#-empirical-benchmarks--verification">Benchmarks</a>
 </p>
 
 </div>
 
 ---
 
-## ⚡ Why `agentwire` v2.0.0?
+## Why `agentwire` v2.0.0?
 
-Autonomous agents (Claude Code, Cursor, Codex, Aider, custom tool runners) emit nested JSON-RPC calls, streaming SSE chunks, and multi-turn prompts at machine speed. When an MCP server mutates a tool schema mid-session, a dynamic timestamp invalidates 90% of a prompt's KV-cache, an agent drifts from its objective, or a tool call attempts SSRF or path traversal, raw logs bury the root cause.
+Autonomous agents (Claude Code, Cursor, Codex, Aider, and custom tool runners) emit nested JSON-RPC calls, streaming SSE chunks, and multi-turn prompts at machine speed. When an MCP server mutates a tool schema mid-session, a dynamic timestamp invalidates 90% of a prompt's KV-cache, an agent drifts from its objective, or a tool call attempts SSRF or path traversal, raw logs bury the root cause.
 
-`agentwire` sits inline between your agent and its MCP servers or LLM endpoints—with zero external runtime dependencies beyond `commander` and `picocolors`—providing:
+`agentwire` sits inline between your agent and its MCP servers or LLM endpoints—with **zero external runtime dependencies** beyond `commander` and `picocolors`—providing deterministic security, observability, and time-travel control.
 
-- **Zero-Trust Policy Firewall (`PolicyFirewall`):** Cedar/OPA-inspired rule engine (`strict-zero-trust`, `mcp-standard`, or custom JSON/YAML rules) with `allow`, `deny`, and `require_approval` decisions, `argGuards` (`path_traversal`, `ssrf`, `command_injection`, `numeric_bounds`), OAuth 2.1 / RFC 8707 / PKCE S256 / `tasks/*` principal continuity auditing, and tamper-evident HMAC-SHA256 `PolicyReceipt` chains (`verifyReceiptChain`).
-- **ETDI Ed25519 Supply-Chain Signing (`ToolPinStore`):** Cryptographic Ed25519 signing and verification (`generateSigningKeyPair`, `signToolDefinition`, `verifyToolSignature`) alongside SHA-256 canonical pinning of `tools/list` and `prompts/list` to catch `tool_poisoning`, `rug_pull`, `schema_drift`, `new_tool`, and `removed_tool` mutations.
-- **Flight Recorder CoW & Crash-Safe WAL (`FlightRecorder`, `CowBranchManager`):** O(1) Copy-on-Write branch trees (~34.6x faster than snapshot cloning) paired with an append-only JSONL Write-Ahead Log (`--record-wal`) featuring path-traversal/null-byte protection, secret scrubbing, and per-line checksums.
-- **Counterfactual Time-Travel Replay (`ReplayEngine.replayCounterfactual`):** Fork any recorded step into a CoW branch, inject modified tool arguments or policy overrides, and compare counterfactual outcomes against the original trajectory without mutating parent history.
-- **Incremental KV-Cache & Goal Drift (`KvCacheAnalyzer`, `LoopDetector`):** Incremental prefix hashing for O(1) per-turn cache break attribution (`first_turn`, `clean_extension`, `system_prompt_changed`, `tools_mutated`, `volatile_prefix`, `history_rewritten`) plus `evaluateGoalDrift()` for objective drift and Ralph loop risk scoring.
-- **MCP 2025/2026 Wiretap (`McpProxy`, `HttpProxy`):** Transparent stdio and Streamable HTTP (`/mcp`) proxying with session-scoped `rpcMap` tracking, `-32003`/403 policy blocking, JSON-RPC batch arrays, `Mcp-Session-Id` & `MCP-Protocol-Version` headers, `DELETE /mcp`, `sampling/createMessage`, `elicitation/create`, and `tasks/*` inspection.
-- **Self-Debugging MCP Server (`AgentwireMcpServer`) & Virtualized UI (`WebServer`):** 10 diagnostic MCP tools over stdio JSON-RPC 2.0, virtualized DevTools UI with memoized `/api/dag` and `/api/eval`, and OTel GenAI 2026 OTLP/JSON export with secret redaction.
+### Capability Matrix
+
+| Capability | Engine / Module | What It Solves |
+| :--- | :--- | :--- |
+| **Zero-Trust Policy Firewall** | `PolicyFirewall` (`--policy`) | Cedar/OPA-style `allow` / `deny` / `require_approval` rules (`strict-zero-trust`, `mcp-standard`, custom JSON/YAML), `argGuards` (`path_traversal`, `ssrf`, `command_injection`, `numeric_bounds`), OAuth 2.1 / RFC 8707 / PKCE S256 / `tasks/*` principal auditing, and tamper-evident HMAC-SHA256 `PolicyReceipt` chains (`verifyReceiptChain`). |
+| **ETDI Ed25519 Supply-Chain Signing** | `ToolPinStore` (`--pin-file`, `--strict-pins`) | Cryptographic Ed25519 signing & verification (`generateSigningKeyPair`, `signToolDefinition`, `verifyToolSignature`) plus canonical SHA-256 pinning of `tools/list` & `prompts/list` to catch `tool_poisoning`, `rug_pull`, `schema_drift`, `new_tool`, and `removed_tool`. |
+| **Crash-Safe WAL & CoW Time-Travel** | `FlightRecorder`, `CowBranchManager` (`--record-wal`) | O(1) Copy-on-Write branch trees (~34.6x faster than snapshot cloning) paired with an append-only JSONL Write-Ahead Log featuring path-traversal/null-byte protection, secret scrubbing, and per-line checksums. |
+| **Counterfactual Time-Travel Replay** | `ReplayEngine.replayCounterfactual` | Fork any recorded step into a CoW branch, inject modified tool arguments or policy overrides, and diff counterfactual outcomes against the original trajectory without mutating parent history. |
+| **Incremental KV-Cache & Goal Drift** | `KvCacheAnalyzer`, `LoopDetector` | O(1) incremental prefix hashing for cache break attribution (`first_turn`, `clean_extension`, `system_prompt_changed`, `tools_mutated`, `volatile_prefix`, `history_rewritten`) plus `evaluateGoalDrift()` for objective drift and Ralph loop risk scoring. |
+| **MCP 2025/2026 Wiretap** | `McpProxy`, `HttpProxy` | Transparent stdio and Streamable HTTP (`/mcp`) proxying with session-scoped `rpcMap` tracking, `-32003`/403 policy blocking, JSON-RPC batch arrays, `Mcp-Session-Id` & `MCP-Protocol-Version` headers, `DELETE /mcp`, `sampling/createMessage`, `elicitation/create`, and `tasks/*` inspection. |
+| **Self-Debugging MCP & Virtualized UI** | `AgentwireMcpServer`, `WebServer` | 10 diagnostic MCP tools over stdio JSON-RPC 2.0, virtualized DevTools UI with memoized `/api/dag` and `/api/eval`, and OTel GenAI 2026 OTLP/JSON export with secret redaction. |
 
 ---
 
-## 🏗️ Architecture (v2.0.0)
+## 🏗️ Architecture
 
 ```mermaid
 flowchart LR
-    Clients["Agents & Clients<br/>Claude / Cursor / Codex / HTTP / Streamable HTTP /mcp"]
+    Clients["Agents & Clients<br/>Claude · Cursor · Codex · HTTP · Streamable HTTP /mcp"]
     Proxies["McpProxy / HttpProxy<br/>Session rpcMap · OAuth 2.1 Auditor"]
-    Firewall["PolicyFirewall<br/>Cedar/OPA Rules · Ed25519 ETDI · Cryptographic Receipts"]
-    Recorder["WireSession + FlightRecorder<br/>CoW Branches · JSONL WAL · Incremental KV-Cache · Goal Drift"]
-    Outputs["ReplayEngine & WebServer<br/>Counterfactual Time-Travel · Virtualized UI · OTLP GenAI 2026"]
+    Firewall["PolicyFirewall<br/>Cedar/OPA Rules · Ed25519 ETDI · HMAC Receipts"]
+    Recorder["WireSession + FlightRecorder<br/>CoW Branches · JSONL WAL · KV-Cache · Goal Drift"]
+    Outputs["ReplayEngine & WebServer<br/>Counterfactual Time-Travel · Virtualized UI · OTel GenAI 2026"]
 
     Clients <-->|"stdio / HTTP / SSE / POST+DELETE /mcp"| Proxies
     Proxies <--> Firewall
@@ -61,40 +76,98 @@ flowchart LR
 
 ---
 
-## 🚀 <60-Second Quickstart
+## 📦 Installation & `npx` Usage
 
-Run directly with `npx` or install globally:
+Run `agentwire` on demand without a global install using `npx`, install it globally for everyday CLI use, or add it as a TypeScript/ESM library dependency.
 
 ```bash
+# Zero-install execution via npx (recommended for one-off audits & IDE configs)
+npx -y @shenald/agentwire@latest --version
+
+# Global CLI installation
 npm install -g @shenald/agentwire
-# or run on demand:
-npx @shenald/agentwire --version
+agentwire --version
+
+# Programmatic SDK installation
+npm install @shenald/agentwire
 ```
 
+> [!TIP]
+> **Using `npx` in CI/CD or IDE `mcpServers` configs:** Pass `-y` (`npx -y @shenald/agentwire@latest ...`) to skip interactive install prompts, and place `--` before the wrapped target MCP server command so `agentwire` flags and target server flags stay cleanly separated.
+
+---
+
+## 🚀 30-Second Quickstarts
+
+### 1. MCP Stdio Wiretap + Zero-Trust Policy Firewall
+
+Intercept any stdio MCP server, enforce `strict-zero-trust` policies, pin tool schemas, and export the session on exit:
+
 ```bash
-# 1. Wiretap a stdio MCP server with Zero-Trust Policy Firewall + Crash-Safe WAL
-npx @shenald/agentwire mcp --policy strict-zero-trust --record-wal session.wal.jsonl --pin-file .agentwire-pins.json --export session.agentwire.json -- npx -y @modelcontextprotocol/server-filesystem .
+npx -y @shenald/agentwire@latest mcp \
+  --policy strict-zero-trust \
+  --pin-file .agentwire-pins.json \
+  --strict-pins \
+  --export session.agentwire.json \
+  -- npx -y @modelcontextprotocol/server-filesystem .
+```
 
-# 2. Wiretap a Streamable HTTP (/mcp) or SSE MCP endpoint with Policy Firewall & WAL
-npx @shenald/agentwire proxy -t http://127.0.0.1:8080/mcp --port 4401 --policy strict-zero-trust --record-wal http-session.wal.jsonl --export http-session.agentwire.json
+### 2. MCP Streamable HTTP (`/mcp`) & SSE Wiretap
 
-# 3. Start the Self-Debugging MCP Server (10 stdio tools)
-npx @shenald/agentwire serve-mcp session.agentwire.json
+Proxy an HTTP/SSE or Streamable HTTP `/mcp` server with policy enforcement and request/timeout guardrails:
 
-# 4. Shadow-replay recorded tool calls against a target MCP server
-npx @shenald/agentwire replay session.agentwire.json http://127.0.0.1:8080/mcp
+```bash
+npx -y @shenald/agentwire@latest proxy \
+  -t http://127.0.0.1:8080/mcp \
+  --port 4401 \
+  --policy strict-zero-trust \
+  --export http-session.agentwire.json
+```
 
-# 5. Inspect Causal Execution DAG & critical path
-npx @shenald/agentwire dag session.agentwire.json
+### 3. Flight Recorder Crash-Safe WAL
 
-# 6. Audit SHA-256 / Ed25519 tool pins & rug-pull alerts
-npx @shenald/agentwire pins session.agentwire.json
+Record every event to an append-only, secret-scrubbed, checksummed JSONL Write-Ahead Log so no telemetry is lost if an agent crashes mid-run:
 
-# 7. Export redacted OpenTelemetry GenAI 2026 OTLP/JSON traces
-npx @shenald/agentwire report session.agentwire.json --format otlp --redact -o traces.otlp.json
+```bash
+npx -y @shenald/agentwire@latest mcp \
+  --policy mcp-standard \
+  --record-wal session.wal.jsonl \
+  --export session.agentwire.json \
+  -- npx -y @modelcontextprotocol/server-filesystem .
+```
+
+### 4. Counterfactual Time-Travel & Shadow Replay
+
+Replay recorded tool calls against a target server, or fork a recorded step into a counterfactual CoW branch via the DevTools UI, REST API, or Self-Debugging MCP Server:
+
+```bash
+# Shadow-replay recorded tool calls against a target MCP server
+npx -y @shenald/agentwire@latest replay session.agentwire.json http://127.0.0.1:8080/mcp
+
+# Open the Time-Travel DevTools UI on an existing session
+npx -y @shenald/agentwire@latest inspect session.agentwire.json
+
+# Fork & run a counterfactual replay via REST API (when UI/server is running on :4400)
+curl -X POST http://127.0.0.1:4400/api/branches/main/counterfactual \
+  -H "Content-Type: application/json" \
+  -d '{"stepIndex": 2, "overrideArgs": {"path": "./README.md"}}'
+```
+
+### 5. OpenTelemetry GenAI 2026 Export
+
+Generate redacted `OTLP/JSON` traces offline or push directly to an OpenTelemetry collector on session exit:
+
+```bash
+# Export redacted OTLP/JSON from a saved session
+npx -y @shenald/agentwire@latest report session.agentwire.json --format otlp --redact -o traces.otlp.json
+
+# Or stream directly to an OTLP HTTP collector on exit
+npx -y @shenald/agentwire@latest mcp --otlp-endpoint http://127.0.0.1:4318/v1/traces -- npx -y @modelcontextprotocol/server-filesystem .
 ```
 
 ### Claude Desktop / Cursor `mcpServers` Wrapper
+
+Drop `agentwire` directly into your `mcpServers` config to wiretap and policy-guard any MCP server transparently:
 
 ```json
 {
@@ -103,7 +176,7 @@ npx @shenald/agentwire report session.agentwire.json --format otlp --redact -o t
       "command": "npx",
       "args": [
         "-y",
-        "@shenald/agentwire",
+        "@shenald/agentwire@latest",
         "mcp",
         "--policy",
         "strict-zero-trust",
@@ -126,12 +199,12 @@ npx @shenald/agentwire report session.agentwire.json --format otlp --redact -o t
 
 ## 🛠️ CLI Reference
 
-`agentwire` provides 12 subcommands via `node ./bin/agentwire.js <command>` (or `npx @shenald/agentwire <command>`):
+`agentwire` exposes 12 subcommands via `npx @shenald/agentwire <command>` (or `agentwire <command>` when installed globally):
 
-| Command | Arguments & Key Flags | Purpose |
+| Command | Arguments & Flags | Purpose |
 | :--- | :--- | :--- |
-| `mcp` | `<command...> [-p 4400] [--host 127.0.0.1] [--auth-token <tok>] [--no-ui] [-e <path>] [--step] [--model <name>] [--policy <file\|preset>] [--record-wal <path>] [--pin-file <path>] [--strict-pins] [--mock-file <path>] [--chaos-file <path>] [--chaos-delay <ms>] [--chaos-rate <0..1>] [--otlp-endpoint <url>]` | Proxy and wiretap a stdio MCP server |
-| `proxy` | `-t, --target <url> [-p 4401] [--ui-port 4400] [--host 127.0.0.1] [--auth-token <tok>] [--no-ui] [-e <path>] [--model <name>] [--policy <file\|preset>] [--record-wal <path>] [--pin-file <path>] [--strict-pins] [--mock-file <path>] [--chaos-file <path>] [--chaos-delay <ms>] [--chaos-rate <0..1>] [--otlp-endpoint <url>] [--max-body-bytes <bytes>] [--upstream-timeout-ms <ms>]` | Wiretap HTTP / SSE / Streamable HTTP `/mcp` endpoints |
+| `mcp` | `<command...> [-p 4400] [--host 127.0.0.1] [--auth-token <tok>] [--no-ui] [-e <path>] [--step] [--model <name>] [--mock-file <path>] [--chaos-file <path>] [--chaos-delay <ms>] [--chaos-rate <0..1>] [--pin-file <path>] [--strict-pins] [--policy <file\|preset>] [--record-wal <path>] [--otlp-endpoint <url>]` | Proxy and wiretap a stdio MCP server |
+| `proxy` | `-t, --target <url> [-p 4401] [--ui-port 4400] [--host 127.0.0.1] [--auth-token <tok>] [--no-ui] [-e <path>] [--model <name>] [--mock-file <path>] [--chaos-file <path>] [--chaos-delay <ms>] [--chaos-rate <0..1>] [--pin-file <path>] [--strict-pins] [--policy <file\|preset>] [--record-wal <path>] [--otlp-endpoint <url>] [--max-body-bytes <bytes>] [--upstream-timeout-ms <ms>]` | Wiretap HTTP / SSE / Streamable HTTP `/mcp` endpoints |
 | `serve-mcp` | `[sessionFile]` | Start the Self-Debugging MCP Server (10 stdio tools) |
 | `replay` | `<sessionFile> <target> [--mode auto\|stdio\|http] [--strict-schema \| --no-strict-schema] [--timeout 10000] [--json]` | Shadow-replay recorded tool calls against stdio or HTTP MCP servers |
 | `dag` | `<sessionFile> [--json]` | Display Causal Execution DAG & critical path summary |
@@ -140,25 +213,24 @@ npx @shenald/agentwire report session.agentwire.json --format otlp --redact -o t
 | `eval` | `<file> [--threshold 75] [--json]` | Score trajectory SLA quality (Safety, Efficiency, Reliability, Speed) |
 | `diff` | `<fileA> <fileB>` | Compare two sessions for divergence, token drift, and errors |
 | `export-test` | `<file> -o <path> [--runner node-test\|jest] [--name <title>]` | Generate deterministic offline regression tests |
-| `ui` | `[-p 4400] [--host 127.0.0.1] [--auth-token <tok>] [--policy <file\|preset>] [--record-wal <path>] [--pin-file <path>] [--strict-pins] [--otlp-endpoint <url>]` | Launch standalone DevTools Web Dashboard |
+| `ui` | `[-p 4400] [--host 127.0.0.1] [--auth-token <tok>] [--pin-file <path>] [--strict-pins] [--policy <file\|preset>] [--record-wal <path>] [--otlp-endpoint <url>]` | Launch standalone DevTools Web Dashboard |
 | `inspect` | `<file> [-p 4400] [--host 127.0.0.1] [--auth-token <tok>] [--redact]` | Load and time-travel inspect a recorded `.agentwire.json` file |
 
-### Hardened `WebServer` Endpoints & Auth
+### Hardened `WebServer` REST & SSE API
 
-By default, `WebServer` binds strictly to `127.0.0.1`. When `--auth-token <token>` is configured, mutating API routes require `Authorization: Bearer <token>` or `X-Agentwire-Token: <token>` and enforce `maxBodyBytes` (HTTP `413`) and JSON syntax checks (HTTP `400`).
+By default, `WebServer` binds strictly to `127.0.0.1`. When `--auth-token <token>` is configured, mutating API routes require `Authorization: Bearer <token>` or `X-Agentwire-Token: <token>` and enforce `maxBodyBytes` (HTTP `413`) and JSON syntax validation (HTTP `400`).
 
-Key v2.0.0 REST & SSE endpoints:
-- `GET /api/events` (SSE stream), `GET /api/session`, `GET /api/eval` (memoized), `GET /api/dag` (memoized)
-- `GET /api/policy`, `POST /api/policy/evaluate`, `GET /api/flight-recorder`
-- `GET /api/branches`, `POST /api/branches/switch`, `POST /api/session/branch`, `POST /api/branches/:id/counterfactual`
-- `GET /api/pins`, `GET /api/kv-cache`, `GET /api/otlp?redact=true`
-- `POST /api/breakpoints`, `POST /api/mocks`, `POST /api/chaos`, `POST /api/session/resume`
+- **Live Telemetry & Analysis:** `GET /api/events` (SSE stream), `GET /api/session`, `GET /api/eval` (memoized), `GET /api/dag` (memoized)
+- **Policy & Flight Recorder:** `GET /api/policy`, `POST /api/policy/evaluate`, `GET /api/flight-recorder`
+- **CoW Time-Travel & Counterfactuals:** `GET /api/branches`, `POST /api/branches/switch`, `POST /api/session/branch`, `POST /api/branches/:id/counterfactual`
+- **Supply Chain, Cache & OTel:** `GET /api/pins`, `GET /api/kv-cache`, `GET /api/otlp?redact=true`
+- **Interactive Controls:** `POST /api/breakpoints`, `POST /api/mocks`, `POST /api/chaos`, `POST /api/session/resume`
 
 ---
 
 ## 🤖 Self-Debugging MCP Server (10 Tools)
 
-Start via `agentwire serve-mcp [sessionFile]` (supports protocol versions `2025-03-26`, `2025-06-18`, and `2024-11-05`):
+Start via `npx @shenald/agentwire serve-mcp [sessionFile]` (supports protocol versions `2025-03-26`, `2025-06-18`, and `2024-11-05`):
 
 | Tool Name | Key Parameters | Returns |
 | :--- | :--- | :--- |
@@ -175,41 +247,44 @@ Start via `agentwire serve-mcp [sessionFile]` (supports protocol versions `2025-
 
 ---
 
-## 📦 Programmatic TypeScript / ESM API
+## 💻 Programmatic TypeScript / ESM SDK
 
 ```ts
 import {
   WireSession,
   PolicyFirewall,
-  FlightRecorder,
-  CowBranchManager,
-  ToolPinStore,
   generateSigningKeyPair,
   signToolDefinition,
   verifyToolSignature,
-  KvCacheAnalyzer,
-  LoopDetector,
-  ReplayEngine,
   replayCounterfactual,
   exportToOtlpJson
 } from '@shenald/agentwire';
 
-// 1. Zero-Trust Policy Firewall + Crash-Safe WAL Flight Recorder
-const firewall = new PolicyFirewall({ preset: 'strict-zero-trust' });
-const decision = firewall.evaluate({
-  toolName: 'read_file',
-  arguments: { path: '../../etc/passwd' }
+// 1. Zero-Trust Policy Firewall with cryptographic HMAC receipts
+const firewall = new PolicyFirewall({
+  rulepack: 'strict-zero-trust',
+  hmacSecret: process.env.AGENTWIRE_HMAC_SECRET
 });
 
-// 2. Ed25519 ETDI Tool Signing
-const keys = generateSigningKeyPair();
-const signed = signToolDefinition({ name: 'query_db', inputSchema: { type: 'object' } }, keys.privateKey);
-const verified = verifyToolSignature(signed, keys.publicKey);
+const decision = firewall.evaluate({
+  action: 'tools/call',
+  toolName: 'read_file',
+  args: { path: '../../etc/passwd' }
+});
+// decision.allowed === false, decision.receipt.hmac is chained & verifiable
 
-// 3. CoW Branching & Counterfactual Replay
+// 2. Ed25519 ETDI Tool Signing & Verification
+const keys = generateSigningKeyPair();
+const tool = { name: 'query_db', inputSchema: { type: 'object' } };
+const signed = signToolDefinition(tool, keys.privateKey);
+const verified = verifyToolSignature(tool, signed.signature, keys.publicKey);
+// verified.valid === true
+
+// 3. Crash-Safe WAL Session + Counterfactual Replay + OTel GenAI 2026 Export
 const session = new WireSession('my-agent', undefined, {
-  policyFirewall: firewall,
-  walPath: 'session.wal.jsonl'
+  walPath: 'session.wal.jsonl',
+  policyRules: firewall.getRules(),
+  policyDefaultEffect: firewall.getDefaultEffect()
 });
 
 const otlp = exportToOtlpJson(session, { redact: true, serviceName: 'my-agent' });
@@ -217,9 +292,9 @@ const otlp = exportToOtlpJson(session, { redact: true, serviceName: 'my-agent' }
 
 ---
 
-## ⚡ Empirical Benchmarks & Test Suite
+## ⚡ Empirical Benchmarks & Verification
 
-Measured via `npm run benchmark` (`benchmarks/performance.bench.js`) and `npm test` (`node --test`):
+Measured via `npm run benchmark` ([benchmarks/performance.bench.js](benchmarks/performance.bench.js)) and `npm test` (`node --test`):
 
 | Benchmark Operation | Iterations | Total Time | Avg Latency | Throughput |
 | :--- | ---: | ---: | ---: | ---: |
