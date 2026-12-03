@@ -682,6 +682,10 @@
         <span>SLA Quality:</span>
         <span id="score-badge" class="score-badge score-a">--</span>
       </div>
+      <div class="stat-pill" id="goal-drift-pill" title="Semantic Goal Drift & Ralph-loop risk">
+        <span>Goal Drift:</span>
+        <span id="goal-drift-badge" class="score-badge score-a">0%</span>
+      </div>
     </div>
 
     <div class="header-actions">
@@ -767,6 +771,34 @@
         </div>
         <div id="pins-panel">
           <small style="color: var(--text-muted);">No MCP tool pins recorded yet.</small>
+        </div>
+      </div>
+
+      <!-- Policy Firewall -->
+      <div>
+        <div class="section-title">
+          <span>🛡️ Policy Firewall</span>
+          <div style="display: flex; gap: 4px; align-items: center;">
+            <span id="policy-chain-badge" class="badge-tag tag-kv-hit">CHAIN OK</span>
+            <button class="btn btn-ghost" style="padding: 2px 6px; font-size: 0.68rem;" onclick="loadPolicyFirewall()">↻</button>
+          </div>
+        </div>
+        <div id="policy-panel">
+          <small style="color: var(--text-muted);">Loading policy rules &amp; receipts...</small>
+        </div>
+        <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin-top: 8px;">
+          <div style="font-size: 0.72rem; color: var(--text-muted); margin-bottom: 6px; font-weight: 600;">Interactive Rule Tester</div>
+          <div class="form-group" style="margin-bottom: 5px;">
+            <input type="text" class="form-input" id="policy-test-action" placeholder="Action (e.g. tools/call)" value="tools/call">
+          </div>
+          <div class="form-group" style="margin-bottom: 5px;">
+            <input type="text" class="form-input" id="policy-test-tool" placeholder="Tool / Resource (e.g. bash)">
+          </div>
+          <div class="form-group" style="margin-bottom: 6px;">
+            <input type="text" class="form-input" id="policy-test-args" placeholder='Args JSON (e.g. {"cmd":"ls"})' value='{}'>
+          </div>
+          <button class="btn btn-primary" style="width: 100%; font-size: 0.72rem; padding: 5px;" onclick="evaluatePolicyRuleTest()">Evaluate Policy</button>
+          <div id="policy-test-result" style="margin-top: 6px; font-size: 0.74rem;"></div>
         </div>
       </div>
 
@@ -1220,6 +1252,8 @@
             }
           }
           if (selectedIndex >= 0) selectEvent(selectedIndex);
+        } else if (msg.type === 'policy_decision') {
+          loadPolicyFirewall();
         } else if (msg.type === 'chaos_fault' || msg.type === 'chaos_delay') {
           loadChaosRules();
         }
@@ -1283,6 +1317,149 @@
       loadPins();
       loadKvCache();
       loadBranches();
+      loadPolicyFirewall();
+      loadFlightRecorderStats();
+    }
+
+    let latestPolicyState = null;
+    let latestFlightRecorderState = null;
+
+    function loadPolicyFirewall() {
+      apiFetch('/api/policy')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          latestPolicyState = data;
+          renderPolicyPanel();
+        })
+        .catch(() => renderPolicyPanel());
+    }
+
+    function renderPolicyPanel() {
+      const el = document.getElementById('policy-panel');
+      const chainBadge = document.getElementById('policy-chain-badge');
+      if (!el) return;
+      if (!latestPolicyState) {
+        el.innerHTML = '<small style="color: var(--text-muted);">No policy telemetry available.</small>';
+        return;
+      }
+
+      const rules = latestPolicyState.rules || [];
+      const receipts = latestPolicyState.receipts || [];
+      const chainStatus = latestPolicyState.chainStatus || { valid: true, checkedCount: receipts.length };
+      const authFindings = latestPolicyState.authFindings || [];
+
+      if (chainBadge) {
+        chainBadge.textContent = chainStatus.valid ? `CHAIN OK (${chainStatus.checkedCount ?? receipts.length})` : 'CHAIN BROKEN';
+        chainBadge.className = `badge-tag ${chainStatus.valid ? 'tag-kv-hit' : 'tag-rug-pull'}`;
+      }
+
+      let html = `
+        <div class="kv-summary-box" style="margin-bottom: 6px;">
+          <div class="kv-row">
+            <span style="color: var(--text-muted);">Active Rules (${escapeHtml(latestPolicyState.defaultEffect || 'allow')}):</span>
+            <b style="color: var(--accent-cyan); font-family: var(--font-mono);">${rules.length}</b>
+          </div>
+          <div class="kv-row">
+            <span style="color: var(--text-muted);">Receipts / Auth Findings:</span>
+            <b style="color: ${authFindings.length > 0 ? 'var(--accent-orange)' : 'var(--accent-green)'}; font-family: var(--font-mono);">${receipts.length} / ${authFindings.length}</b>
+          </div>
+        </div>
+      `;
+
+      if (rules.length > 0) {
+        html += '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">';
+        rules.slice(0, 6).forEach((r) => {
+          const cls = r.effect === 'deny' ? 'tag-rug-pull' : r.effect === 'require_approval' ? 'tag-pin' : 'tag-kv-hit';
+          html += `<span class="badge-tag ${cls}" title="${escapeHtml(r.description || r.id)}">${escapeHtml(r.id)} (${escapeHtml(r.effect)})</span>`;
+        });
+        html += '</div>';
+      }
+
+      if (receipts.length > 0) {
+        receipts.slice(-4).reverse().forEach((rc) => {
+          const cls = rc.effect === 'deny' ? 'tag-rug-pull' : rc.effect === 'require_approval' ? 'tag-pin' : 'tag-kv-hit';
+          html += `
+            <div class="pin-item">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <span class="bp-pattern">${escapeHtml(rc.action)}</span>
+                <span class="badge-tag ${cls}">${escapeHtml(String(rc.effect).toUpperCase())}</span>
+              </div>
+              <small style="color: var(--text-muted);">${escapeHtml(rc.ruleId)}: ${escapeHtml(rc.reason || '')}</small>
+            </div>
+          `;
+        });
+      }
+
+      el.innerHTML = html;
+    }
+
+    function evaluatePolicyRuleTest() {
+      const action = (document.getElementById('policy-test-action')?.value || '').trim();
+      const toolName = (document.getElementById('policy-test-tool')?.value || '').trim();
+      const rawArgs = (document.getElementById('policy-test-args')?.value || '{}').trim();
+      const resultEl = document.getElementById('policy-test-result');
+      if (!action) {
+        if (resultEl) resultEl.innerHTML = '<span style="color: var(--accent-red);">Action is required.</span>';
+        return;
+      }
+      let parsedArgs = {};
+      try {
+        parsedArgs = rawArgs ? JSON.parse(rawArgs) : {};
+      } catch (err) {
+        if (resultEl) resultEl.innerHTML = `<span style="color: var(--accent-red);">Invalid Args JSON: ${escapeHtml(err.message)}</span>`;
+        return;
+      }
+
+      apiFetch('/api/policy/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          toolName: toolName || undefined,
+          resource: toolName || undefined,
+          args: parsedArgs,
+          record: true
+        })
+      })
+        .then((res) => res.json())
+        .then((d) => {
+          if (!resultEl) return;
+          const color = d.effect === 'deny' ? 'var(--accent-red)' : d.effect === 'require_approval' ? 'var(--accent-yellow)' : 'var(--accent-green)';
+          resultEl.innerHTML = `
+            <div style="padding: 6px; border: 1px solid ${color}; border-radius: 4px; background: rgba(15,23,42,0.7);">
+              <b style="color: ${color};">${escapeHtml(String(d.effect || 'unknown').toUpperCase())}</b>
+              <span style="color: var(--text-muted);">(${escapeHtml(d.ruleId || '-')})</span>
+              <div style="color: var(--text); margin-top: 2px;">${escapeHtml(d.reason || '')}</div>
+            </div>
+          `;
+          loadPolicyFirewall();
+        })
+        .catch((err) => {
+          if (resultEl) resultEl.innerHTML = `<span style="color: var(--accent-red);">${escapeHtml(err.message)}</span>`;
+        });
+    }
+
+    function loadFlightRecorderStats() {
+      apiFetch('/api/flight-recorder')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!data) return;
+          latestFlightRecorderState = data;
+          const drift = data.goalDrift;
+          const badge = document.getElementById('goal-drift-badge');
+          const pill = document.getElementById('goal-drift-pill');
+          if (badge && drift) {
+            const pct = Math.round((drift.score || 0) * 100);
+            badge.textContent = drift.drifted ? `DRIFT ${pct}%` : `${pct}%`;
+            badge.className = `score-badge ${
+              drift.drifted ? 'score-f' : pct >= 40 ? 'score-c' : 'score-a'
+            }`;
+            if (pill) {
+              pill.title = `Goal Drift: ${pct}% | Ralph Loop Risk: ${Math.round((drift.ralphLoopRisk || 0) * 100)}%${drift.reason ? ' — ' + drift.reason : ''}`;
+            }
+          }
+        })
+        .catch(() => {});
     }
 
     function updateEvaluationScore() {
@@ -1455,6 +1632,82 @@
           }
         })
         .catch(() => showToast('Failed to create branch'));
+    }
+
+    function openCounterfactualDrawer(stepIndex) {
+      const drawer = document.getElementById('counterfactual-drawer');
+      if (!drawer) return;
+      drawer.style.display = drawer.style.display === 'none' ? 'block' : 'none';
+    }
+
+    function runCounterfactualReplay(forkStepIndex) {
+      const resultEl = document.getElementById('cf-result');
+      const name = (document.getElementById('cf-name')?.value || '').trim();
+      const systemPromptOverride = (document.getElementById('cf-system-prompt')?.value || '').trim();
+      const rawToolOverride = (document.getElementById('cf-tool-override')?.value || '').trim();
+
+      let toolResponseOverride;
+      if (rawToolOverride) {
+        try {
+          toolResponseOverride = JSON.parse(rawToolOverride);
+        } catch (err) {
+          if (resultEl) resultEl.innerHTML = `<span style="color: var(--accent-red);">Invalid Tool Override JSON: ${escapeHtml(err.message)}</span>`;
+          return;
+        }
+      }
+
+      const mutation = {};
+      if (systemPromptOverride) mutation.systemPromptOverride = systemPromptOverride;
+      if (toolResponseOverride !== undefined) mutation.toolResponseOverride = toolResponseOverride;
+
+      if (resultEl) resultEl.innerHTML = '<span style="color: var(--text-muted);">Running counterfactual replay...</span>';
+
+      const targetBranch = activeBranchId || 'main';
+      apiFetch(`/api/branches/${encodeURIComponent(targetBranch)}/counterfactual`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          forkStepIndex,
+          mutation,
+          name: name || undefined
+        })
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          if (!data || data.ok === false) {
+            if (resultEl) resultEl.innerHTML = `<span style="color: var(--accent-red);">${escapeHtml(data?.error || 'Counterfactual replay failed')}</span>`;
+            return;
+          }
+          const verdictColor =
+            data.verdict === 'improved'
+              ? 'var(--accent-green)'
+              : data.verdict === 'regressed'
+                ? 'var(--accent-red)'
+                : 'var(--accent-cyan)';
+          if (resultEl) {
+            resultEl.innerHTML = `
+              <div style="padding: 8px; border: 1px solid ${verdictColor}; border-radius: 5px; background: rgba(15,23,42,0.8);">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                  <b style="color: ${verdictColor};">VERDICT: ${escapeHtml(String(data.verdict || 'neutral').toUpperCase())}</b>
+                  <span style="font-family:var(--font-mono); color:var(--text-muted);">${escapeHtml(data.branchId || '')}</span>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; font-family:var(--font-mono); font-size:0.74rem; margin-bottom:4px;">
+                  <span>Cost: <b>${data.costDeltaUsd >= 0 ? '+' : ''}$${Number(data.costDeltaUsd || 0).toFixed(5)}</b></span>
+                  <span>Latency: <b>${data.latencyDeltaMs >= 0 ? '+' : ''}${Number(data.latencyDeltaMs || 0).toFixed(1)}ms</b></span>
+                  <span>Safety: <b>${data.securityDelta >= 0 ? '+' : ''}${data.securityDelta || 0}</b></span>
+                  <span>Drift: <b>${data.goalDriftDelta >= 0 ? '+' : ''}${Number(data.goalDriftDelta || 0).toFixed(4)}</b></span>
+                </div>
+                <div style="color: var(--text-muted); font-size: 0.74rem;">${escapeHtml(data.diffSummary || '')}</div>
+              </div>
+            `;
+          }
+          loadBranches();
+          loadFlightRecorderStats();
+          showToast(`Counterfactual verdict: ${String(data.verdict || 'neutral').toUpperCase()}`);
+        })
+        .catch((err) => {
+          if (resultEl) resultEl.innerHTML = `<span style="color: var(--accent-red);">${escapeHtml(err.message)}</span>`;
+        });
     }
 
     // Tool-Pin / Rug-Pull Panel
@@ -1987,8 +2240,52 @@
       }
     }
 
+    const VIRTUAL_THRESHOLD = 100;
+    const VIRTUAL_ROW_HEIGHT = 74;
+    const VIRTUAL_BUFFER = 8;
+    let virtualFilteredIndices = [];
+    let isVirtualizedWaterfall = false;
+    let virtualRafPending = false;
+
+    function renderVirtualWindow() {
+      const listEl = document.getElementById('events-list');
+      const spacer = listEl ? listEl.querySelector('.virtual-spacer') : null;
+      if (!listEl || !spacer) return;
+
+      const scrollTop = listEl.scrollTop || 0;
+      const viewHeight = listEl.clientHeight || 600;
+      const start = Math.max(0, Math.floor(scrollTop / VIRTUAL_ROW_HEIGHT) - VIRTUAL_BUFFER);
+      const visibleCount = Math.ceil(viewHeight / VIRTUAL_ROW_HEIGHT) + VIRTUAL_BUFFER * 2;
+      const end = Math.min(virtualFilteredIndices.length, start + visibleCount);
+
+      spacer.innerHTML = '';
+      cardElementsByIndex = new Map();
+      const frag = document.createDocumentFragment();
+
+      for (let pos = start; pos < end; pos++) {
+        const idx = virtualFilteredIndices[pos];
+        const ev = events[idx];
+        if (!ev) continue;
+        const card = createEventCard(ev, idx);
+        card.style.position = 'absolute';
+        card.style.top = `${pos * VIRTUAL_ROW_HEIGHT}px`;
+        card.style.left = '0';
+        card.style.right = '0';
+        card.style.height = `${VIRTUAL_ROW_HEIGHT - 6}px`;
+        card.style.overflow = 'hidden';
+        cardElementsByIndex.set(idx, card);
+        frag.appendChild(card);
+      }
+
+      spacer.appendChild(frag);
+    }
+
     function appendEventCard(ev, idx) {
       if (!matchesFilter(ev)) return;
+      if (isVirtualizedWaterfall || events.length > VIRTUAL_THRESHOLD) {
+        renderWaterfall();
+        return;
+      }
       const listEl = document.getElementById('events-list');
       const emptyNote = listEl.querySelector('.empty-events-note');
       if (emptyNote) emptyNote.remove();
@@ -1999,27 +2296,61 @@
 
     function renderWaterfall() {
       const listEl = document.getElementById('events-list');
+      if (!listEl._virtualScrollBound) {
+        listEl._virtualScrollBound = true;
+        listEl.addEventListener('scroll', () => {
+          if (!isVirtualizedWaterfall || virtualRafPending) return;
+          virtualRafPending = true;
+          requestAnimationFrame(() => {
+            virtualRafPending = false;
+            renderVirtualWindow();
+          });
+        });
+      }
+
+      const filteredIndices = [];
+      for (let idx = 0; idx < events.length; idx++) {
+        if (matchesFilter(events[idx])) {
+          filteredIndices.push(idx);
+        }
+      }
+
       listEl.innerHTML = '';
       cardElementsByIndex = new Map();
 
-      const frag = document.createDocumentFragment();
-      let renderedCount = 0;
-      for (let idx = 0; idx < events.length; idx++) {
-        const ev = events[idx];
-        if (!matchesFilter(ev)) continue;
-        const card = createEventCard(ev, idx);
-        cardElementsByIndex.set(idx, card);
-        frag.appendChild(card);
-        renderedCount++;
-      }
-
-      if (renderedCount === 0) {
+      if (filteredIndices.length === 0) {
+        isVirtualizedWaterfall = false;
+        virtualFilteredIndices = [];
         const note = document.createElement('div');
         note.className = 'empty-events-note';
         note.style.cssText = 'color: var(--text-muted); text-align: center; padding: 24px 12px; font-size: 0.82rem;';
         note.textContent = events.length === 0 ? 'Waiting for agent events...' : 'No events match current filters.';
         listEl.appendChild(note);
         return;
+      }
+
+      if (filteredIndices.length > VIRTUAL_THRESHOLD) {
+        isVirtualizedWaterfall = true;
+        virtualFilteredIndices = filteredIndices;
+        const spacer = document.createElement('div');
+        spacer.className = 'virtual-spacer';
+        spacer.style.position = 'relative';
+        spacer.style.width = '100%';
+        spacer.style.flexShrink = '0';
+        spacer.style.height = `${filteredIndices.length * VIRTUAL_ROW_HEIGHT}px`;
+        listEl.appendChild(spacer);
+        renderVirtualWindow();
+        return;
+      }
+
+      isVirtualizedWaterfall = false;
+      virtualFilteredIndices = [];
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < filteredIndices.length; i++) {
+        const idx = filteredIndices[i];
+        const card = createEventCard(events[idx], idx);
+        cardElementsByIndex.set(idx, card);
+        frag.appendChild(card);
       }
 
       listEl.appendChild(frag);
@@ -2162,7 +2493,30 @@
       html += `
         <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px;">
           <h3 style="font-size: 1rem;">${escapeHtml(maskText(ev.summary))}</h3>
-          <button class="btn btn-branch" style="padding: 4px 9px; font-size: 0.74rem; white-space: nowrap;" onclick="forkFromStep(${idx})">🌿 Branch from Step</button>
+          <div style="display: flex; gap: 6px; flex-shrink: 0;">
+            <button class="btn btn-branch" style="padding: 4px 9px; font-size: 0.74rem; white-space: nowrap;" onclick="forkFromStep(${idx})">🌿 Branch Here</button>
+            <button class="btn btn-modify" style="padding: 4px 9px; font-size: 0.74rem; white-space: nowrap;" onclick="openCounterfactualDrawer(${idx})">🔮 Counterfactual</button>
+          </div>
+        </div>
+        <div id="counterfactual-drawer" style="display: none; background: var(--bg-card); border: 1px solid var(--accent-purple); border-radius: 6px; padding: 10px; margin-bottom: 12px;">
+          <div class="section-title" style="margin-bottom: 6px; color: #ddd6fe;">
+            <span>🔮 Counterfactual Time-Travel @ Step #${idx}</span>
+            <button class="btn btn-ghost" style="padding: 1px 6px; font-size: 0.7rem;" onclick="document.getElementById('counterfactual-drawer').style.display='none'">✕</button>
+          </div>
+          <div class="form-group">
+            <span class="form-label">Branch Name (optional):</span>
+            <input type="text" class="form-input" id="cf-name" placeholder="e.g. counterfactual-step-${idx}">
+          </div>
+          <div class="form-group">
+            <span class="form-label">System Prompt Override (optional):</span>
+            <input type="text" class="form-input" id="cf-system-prompt" placeholder="Override system prompt after fork...">
+          </div>
+          <div class="form-group">
+            <span class="form-label">Tool Response Override JSON (optional, e.g. {"toolName": {"ok": true}}):</span>
+            <textarea class="code-edit" id="cf-tool-override" style="min-height: 58px;" placeholder='{}'></textarea>
+          </div>
+          <button class="btn btn-primary" style="width: 100%; font-size: 0.78rem;" onclick="runCounterfactualReplay(${idx})">Run Counterfactual Replay</button>
+          <div id="cf-result" style="margin-top: 8px; font-size: 0.78rem;"></div>
         </div>
         <div style="display: flex; gap: 8px; margin-bottom: 14px; font-size: 0.8rem; flex-wrap: wrap;">
           <span class="stat-pill">Tokens: <b style="color: var(--accent-cyan);">${ev.metrics?.totalEstimatedTokens || 0}</b></span>

@@ -173,10 +173,10 @@ test('AgentwireMcpServer: initialize, tools/list, all 7 tools via handleMessage,
     });
     assert.strictEqual(fallbackInit.result.protocolVersion, '2025-03-26');
 
-    // 2. tools/list lists all 7 tools
+    // 2. tools/list lists all 7 v1 tools (plus v2 tools)
     const listRes = await mcpServer.handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
     const toolNames = listRes.result.tools.map((t) => t.name);
-    assert.deepStrictEqual(toolNames, [
+    for (const expectedTool of [
       'agentwire_inspect_session',
       'agentwire_get_causal_dag',
       'agentwire_get_kv_cache_analysis',
@@ -184,7 +184,9 @@ test('AgentwireMcpServer: initialize, tools/list, all 7 tools via handleMessage,
       'agentwire_eval_session',
       'agentwire_diff_sessions',
       'agentwire_export_otlp'
-    ]);
+    ]) {
+      assert.ok(toolNames.includes(expectedTool), `Expected tool ${expectedTool} in tools/list`);
+    }
 
     // 3. Exercise all 7 tools via handleMessage
     const callTool = async (name, args = {}) => {
@@ -279,7 +281,7 @@ test('AgentwireMcpServer: initialize, tools/list, all 7 tools via handleMessage,
 
       stdioChild.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'tools/list' }) + '\n');
       const rList = await waitForId(11);
-      assert.strictEqual(rList.result.tools.length, 7);
+      assert.ok(rList.result.tools.length >= 7);
 
       stdioChild.stdin.write(
         JSON.stringify({

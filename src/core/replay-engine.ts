@@ -9,12 +9,16 @@ import { spawn, ChildProcess } from 'node:child_process';
 import * as readline from 'node:readline';
 import { performance } from 'node:perf_hooks';
 import {
+  CounterfactualMutation,
+  CounterfactualResult,
+  PolicyRule,
   ReplayReport,
   ReplayStepResult,
   SerializedSession,
   WireEvent
 } from '../types.js';
 import { WireSession } from './session.js';
+import { TrajectoryDiff } from './diff-engine.js';
 
 export interface ReplayEngineOptions {
   timeoutMs?: number;
@@ -25,6 +29,13 @@ export interface ReplayRunOptions {
   mode?: 'auto' | 'stdio' | 'http';
   timeoutMs?: number;
   strictSchema?: boolean;
+}
+
+export interface CounterfactualReplayOptions {
+  forkStepIndex: number;
+  mutation: CounterfactualMutation;
+  description?: string;
+  switchBackToBaseline?: boolean;
 }
 
 interface RecordedToolStep {
@@ -673,7 +684,7 @@ export class ReplayEngine {
       await sendRequest('__agentwire_init__', 'initialize', {
         protocolVersion: '2025-03-26',
         capabilities: {},
-        clientInfo: { name: 'agentwire-replay', version: '1.0.0' }
+        clientInfo: { name: 'agentwire-replay', version: '2.0.0' }
       });
       sendNotification('notifications/initialized');
 
@@ -815,7 +826,7 @@ export class ReplayEngine {
             params: {
               protocolVersion: '2025-03-26',
               capabilities: {},
-              clientInfo: { name: 'agentwire-replay', version: '1.0.0' }
+              clientInfo: { name: 'agentwire-replay', version: '2.0.0' }
             }
           },
           timeoutMs
@@ -905,4 +916,249 @@ export class ReplayEngine {
 
     return results;
   }
+
+  /**
+   * Forks a Copy-on-Write branch at `forkStepIndex`, applies a CounterfactualMutation
+   * (frozen recorded-state stubbing + mutated tool response, system prompt, or policy rules),
+   * and returns TrajectoryDiff + TrajectoryEvaluator deltas.
+   */
+  public async replayCounterfactual(
+    session: WireSession | SerializedSession,
+    options: CounterfactualReplayOptions
+  ): Promise<CounterfactualResult> {
+    const wireSession = isWireSession(session) ? session : WireSession.importJson(session);
+    const baselineSerialized = wireSession.exportJson();
+    const baselineEval = wireSession.evaluateTrajectory();
+    const baselineDrift = wireSession.getGoalDriftReport();
+    const originalBranchId = wireSession.getActiveBranchId();
+
+    const { forkStepIndex, mutation } = options;
+    if (forkStepIndex < 0 || forkStepIndex >= baselineSerialized.events.length) {
+      throw new Error(`Invalid counterfactual forkStepIndex: ${forkStepIndex}`);
+    }
+
+    const branchDesc =
+      options.description || mutation.description || `Counterfactual @ step ${forkStepIndex}`;
+    const branch = wireSession.branchFromStep(forkStepIndex, branchDesc);
+
+    if (mutation.systemPromptOverride !== undefined) {
+      wireSession.recordEvent(
+        'prompt_turn',
+        'system',
+        'Counterfactual system prompt override',
+        { system: mutation.systemPromptOverride },
+        { counterfactualOverride: true }
+      );
+    }
+
+    const postForkEvents = baselineSerialized.events.slice(forkStepIndex + 1);
+    const blockedRpcIds = new Set<string>();
+    const overriddenByRpcId = new Map<string, unknown>();
+    const overriddenByToolName = new Map<string, unknown[]>();
+
+    const evaluatePolicyOverride = (
+      toolName: string,
+      args: Record<string, unknown>
+    ): { allowed: boolean; rule?: PolicyRule; reason?: string } => {
+      const rules = mutation.policyRuleOverride;
+      if (!rules || rules.length === 0) return { allowed: true };
+      const sorted = [...rules]
+        .filter((r) => r.enabled !== false)
+        .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+
+      for (const rule of sorted) {
+        const actionMatch = rule.actions.some(
+          (a) => a === '*' || a === 'tools/call' || a === 'tools/*'
+        );
+        if (!actionMatch) continue;
+
+        if (rule.resourcePattern) {
+          const re = new RegExp(rule.resourcePattern, 'i');
+          if (!re.test(toolName)) continue;
+        }
+
+        if (rule.argGuards && rule.argGuards.length > 0) {
+          const argsStr = JSON.stringify(args);
+          const guardMatched = rule.argGuards.some((g) => {
+            if (g.check === 'path_traversal') return /\.\.[\\/]/.test(argsStr);
+            if (g.check === 'ssrf') return /169\.254\.169\.254|127\.0\.0\.1|localhost/i.test(argsStr);
+            if (g.check === 'command_injection') return /[;&|`$()]/.test(argsStr);
+            if (g.check === 'regex' && g.pattern) return new RegExp(g.pattern, 'i').test(argsStr);
+            return false;
+          });
+          if (!guardMatched) continue;
+        }
+
+        if (rule.effect === 'deny' || rule.effect === 'require_approval') {
+          return {
+            allowed: false,
+            rule,
+            reason: rule.description || `Counterfactual policy '${rule.id}' (${rule.effect})`
+          };
+        }
+        if (rule.effect === 'allow') {
+          return { allowed: true, rule };
+        }
+      }
+      return { allowed: true };
+    };
+
+    for (const ev of postForkEvents) {
+      if (ev.kind === 'prompt_turn' && ev.source === 'system' && mutation.systemPromptOverride !== undefined) {
+        continue;
+      }
+
+      if (ev.kind === 'tool_call') {
+        const toolName = getToolName(ev) || 'unknown_tool';
+        const rawArgs = ev.payload?.arguments ?? ev.payload?.args ?? ev.payload?.params?.arguments ?? {};
+        const args =
+          rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
+            ? (rawArgs as Record<string, unknown>)
+            : {};
+        const rpcKey = getRpcKey(ev);
+
+        const policyCheck = evaluatePolicyOverride(toolName, args);
+        if (!policyCheck.allowed) {
+          if (rpcKey !== undefined) blockedRpcIds.add(rpcKey);
+          wireSession.recordEvent(
+            'policy_decision',
+            'system',
+            `Counterfactual blocked '${toolName}' (${policyCheck.rule?.id || 'policy'})`,
+            {
+              tool: toolName,
+              arguments: args,
+              effect: policyCheck.rule?.effect || 'deny',
+              reason: policyCheck.reason
+            },
+            { ...ev.metadata, counterfactualOverride: true }
+          );
+          continue;
+        }
+
+        wireSession.recordEvent(ev.kind, ev.source, ev.summary, ev.payload, ev.metadata);
+
+        if (mutation.toolResponseOverride) {
+          let overrideVal: unknown;
+          let hasOverride = false;
+          if (typeof mutation.toolResponseOverride === 'function') {
+            overrideVal = mutation.toolResponseOverride(ev.stepIndex, toolName, args);
+            hasOverride = overrideVal !== undefined;
+          } else if (Object.prototype.hasOwnProperty.call(mutation.toolResponseOverride, toolName)) {
+            overrideVal = mutation.toolResponseOverride[toolName];
+            hasOverride = true;
+          }
+
+          if (hasOverride) {
+            if (rpcKey !== undefined) {
+              overriddenByRpcId.set(rpcKey, overrideVal);
+            } else {
+              const list = overriddenByToolName.get(toolName) || [];
+              list.push(overrideVal);
+              overriddenByToolName.set(toolName, list);
+            }
+          }
+        }
+        continue;
+      }
+
+      if (ev.kind === 'tool_result') {
+        const rpcKey = getRpcKey(ev);
+        const toolName = getToolName(ev) || 'unknown_tool';
+        if (rpcKey !== undefined && blockedRpcIds.has(rpcKey)) {
+          continue;
+        }
+
+        if (rpcKey !== undefined && overriddenByRpcId.has(rpcKey)) {
+          const overridePayload = overriddenByRpcId.get(rpcKey);
+          overriddenByRpcId.delete(rpcKey);
+          wireSession.recordEvent(
+            'tool_result',
+            ev.source,
+            `${ev.summary} [counterfactual override]`,
+            overridePayload,
+            { ...ev.metadata, counterfactualOverride: true }
+          );
+          continue;
+        }
+
+        const toolOverrides = overriddenByToolName.get(toolName);
+        if (toolOverrides && toolOverrides.length > 0) {
+          const overridePayload = toolOverrides.shift();
+          wireSession.recordEvent(
+            'tool_result',
+            ev.source,
+            `${ev.summary} [counterfactual override]`,
+            overridePayload,
+            { ...ev.metadata, counterfactualOverride: true }
+          );
+          continue;
+        }
+      }
+
+      wireSession.recordEvent(ev.kind, ev.source, ev.summary, ev.payload, ev.metadata);
+    }
+
+    const counterfactualSerialized = wireSession.exportJson();
+    const counterfactualEval = wireSession.evaluateTrajectory();
+    const counterfactualDrift = wireSession.getGoalDriftReport();
+    const diff = TrajectoryDiff.compare(baselineSerialized, counterfactualSerialized);
+
+    if (options.switchBackToBaseline) {
+      wireSession.switchBranch(originalBranchId);
+    }
+
+    const costDeltaUsd = Number(
+      (counterfactualEval.metrics.totalCostUsd - baselineEval.metrics.totalCostUsd).toFixed(6)
+    );
+    const latencyDeltaMs = Number(
+      (counterfactualEval.metrics.durationMs - baselineEval.metrics.durationMs).toFixed(2)
+    );
+    const securityDelta = counterfactualEval.dimensions.safety - baselineEval.dimensions.safety;
+    const goalDriftDelta = Number((counterfactualDrift.score - baselineDrift.score).toFixed(4));
+    const overallScoreDelta = counterfactualEval.overallScore - baselineEval.overallScore;
+
+    let verdict: CounterfactualResult['verdict'] = 'neutral';
+    if (
+      overallScoreDelta > 0 ||
+      (overallScoreDelta === 0 && (securityDelta > 0 || costDeltaUsd < 0 || goalDriftDelta < 0))
+    ) {
+      verdict = 'improved';
+    } else if (overallScoreDelta < 0 || securityDelta < 0) {
+      verdict = 'regressed';
+    }
+
+    const summaryParts: string[] = [];
+    if (diff.divergenceReason) {
+      summaryParts.push(diff.divergenceReason);
+    } else {
+      summaryParts.push(`Counterfactual branch ${branch.branchId} matched baseline structure`);
+    }
+    summaryParts.push(
+      `score=${overallScoreDelta >= 0 ? '+' : ''}${overallScoreDelta}`,
+      `safety=${securityDelta >= 0 ? '+' : ''}${securityDelta}`,
+      `costDelta=$${costDeltaUsd.toFixed(6)}`
+    );
+
+    return {
+      branchId: branch.branchId,
+      forkStepIndex,
+      verdict,
+      costDeltaUsd,
+      latencyDeltaMs,
+      securityDelta,
+      goalDriftDelta,
+      overallScoreDelta,
+      diffSummary: summaryParts.join(' | '),
+      baselineEvaluation: baselineEval,
+      counterfactualEvaluation: counterfactualEval
+    };
+  }
+}
+
+export async function replayCounterfactual(
+  session: WireSession | SerializedSession,
+  options: CounterfactualReplayOptions
+): Promise<CounterfactualResult> {
+  const engine = new ReplayEngine();
+  return engine.replayCounterfactual(session, options);
 }

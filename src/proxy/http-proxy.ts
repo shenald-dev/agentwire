@@ -15,12 +15,17 @@ import { BreakpointEngine } from '../core/breakpoints.js';
 import { MockEngine } from '../core/mock-engine.js';
 import { ChaosEngine } from '../core/chaos-engine.js';
 import { SecurityAuditor } from '../core/security.js';
+import { PolicyFirewall } from '../core/policy-firewall.js';
 import { extractUsageMetrics } from '../utils/tokens.js';
-import { EventKind, ToolPinAlert, UsageMetrics, WireEvent } from '../types.js';
+import { EventKind, PolicyDecision, ToolPinAlert, UsageMetrics, WireEvent } from '../types.js';
 
 const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 60_000; // 60s
 const TRACEPARENT_REGEX = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/i;
+const DEFAULT_RPC_SESSION_KEY = '__default__';
+const RPC_ENTRY_TTL_MS = 5 * 60 * 1000;
+const MAX_RPC_ENTRIES_PER_SESSION = 10_000;
+const MAX_RPC_SESSIONS = 1_000;
 
 type SessionWithMcp = WireSession & {
   getToolPinStore?: () => {
@@ -36,6 +41,7 @@ interface PendingHttpRpc {
   method?: string;
   toolName?: string;
   startTime: number;
+  createdAt: number;
   reqEvent: WireEvent;
 }
 
@@ -44,6 +50,8 @@ export interface HttpProxyOptions {
   breakpointEngine: BreakpointEngine;
   mockEngine?: MockEngine;
   chaosEngine?: ChaosEngine;
+  policyFirewall?: PolicyFirewall;
+  strictPolicy?: boolean;
   targetUrl: string;
   listenPort: number;
   host?: string;
@@ -58,6 +66,8 @@ export class HttpProxy extends EventEmitter {
   private breakpointEngine: BreakpointEngine;
   private mockEngine?: MockEngine;
   private chaosEngine?: ChaosEngine;
+  private policyFirewall?: PolicyFirewall;
+  private strictPolicy: boolean;
   private targetUrl: URL;
   private listenPort: number;
   private host?: string;
@@ -66,6 +76,8 @@ export class HttpProxy extends EventEmitter {
   private strictPins: boolean;
   private activeProxyReqs: Set<http.ClientRequest> = new Set();
   private activeClientResponses: Set<http.ServerResponse> = new Set();
+  private sessionRpcMaps: Map<string, Map<string | number, PendingHttpRpc>> = new Map();
+  private rpcCleanupTimer?: NodeJS.Timeout;
 
   constructor(options: HttpProxyOptions) {
     super();
@@ -73,6 +85,8 @@ export class HttpProxy extends EventEmitter {
     this.breakpointEngine = options.breakpointEngine;
     this.mockEngine = options.mockEngine;
     this.chaosEngine = options.chaosEngine;
+    this.policyFirewall = options.policyFirewall;
+    this.strictPolicy = options.strictPolicy ?? false;
     this.targetUrl = new URL(options.targetUrl);
     this.listenPort = options.listenPort;
     this.host = options.host;
@@ -90,6 +104,12 @@ export class HttpProxy extends EventEmitter {
       this.server.on('error', (err) => reject(err));
 
       const onListen = () => {
+        if (!this.rpcCleanupTimer) {
+          this.rpcCleanupTimer = setInterval(() => {
+            this.cleanupExpiredRpcs();
+          }, 60_000);
+          this.rpcCleanupTimer.unref();
+        }
         const address = this.server?.address();
         const port = typeof address === 'object' && address ? address.port : this.listenPort;
         this.session.recordEvent(
@@ -113,6 +133,12 @@ export class HttpProxy extends EventEmitter {
   }
 
   public stop(): Promise<void> {
+    if (this.rpcCleanupTimer) {
+      clearInterval(this.rpcCleanupTimer);
+      this.rpcCleanupTimer = undefined;
+    }
+    this.sessionRpcMaps.clear();
+
     for (const proxyReq of this.activeProxyReqs) {
       proxyReq.destroy();
     }
@@ -358,18 +384,166 @@ export class HttpProxy extends EventEmitter {
     return { blocked: false, alerts };
   }
 
+  private getSessionRpcKey(sessionId?: string): string {
+    return sessionId && sessionId.trim().length > 0 ? sessionId.trim() : DEFAULT_RPC_SESSION_KEY;
+  }
+
+  private getSessionRpcMap(sessionId?: string): Map<string | number, PendingHttpRpc> {
+    const key = this.getSessionRpcKey(sessionId);
+    let map = this.sessionRpcMaps.get(key);
+    if (!map) {
+      if (this.sessionRpcMaps.size >= MAX_RPC_SESSIONS) {
+        const oldestSession = this.sessionRpcMaps.keys().next().value;
+        if (oldestSession !== undefined) {
+          this.sessionRpcMaps.delete(oldestSession);
+        }
+      }
+      map = new Map<string | number, PendingHttpRpc>();
+      this.sessionRpcMaps.set(key, map);
+    }
+    return map;
+  }
+
+  private trackPendingRpc(
+    sessionId: string | undefined,
+    rpcId: string | number | undefined,
+    entry: Omit<PendingHttpRpc, 'createdAt'>
+  ): void {
+    if (rpcId === undefined || rpcId === null) return;
+    const map = this.getSessionRpcMap(sessionId);
+    if (map.size >= MAX_RPC_ENTRIES_PER_SESSION) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) {
+        map.delete(oldestKey);
+      }
+    }
+    map.set(rpcId, {
+      ...entry,
+      createdAt: Date.now()
+    });
+  }
+
+  private consumePendingRpc(
+    sessionId: string | undefined,
+    rpcId: string | number | undefined
+  ): PendingHttpRpc | undefined {
+    if (rpcId === undefined || rpcId === null) return undefined;
+    const now = Date.now();
+    const key = this.getSessionRpcKey(sessionId);
+    const sessionMap = this.sessionRpcMaps.get(key);
+    if (sessionMap && sessionMap.has(rpcId)) {
+      const entry = sessionMap.get(rpcId);
+      sessionMap.delete(rpcId);
+      if (entry && now - entry.createdAt <= RPC_ENTRY_TTL_MS) {
+        return entry;
+      }
+      return undefined;
+    }
+
+    if (key !== DEFAULT_RPC_SESSION_KEY) {
+      const defaultMap = this.sessionRpcMaps.get(DEFAULT_RPC_SESSION_KEY);
+      if (defaultMap && defaultMap.has(rpcId)) {
+        const entry = defaultMap.get(rpcId);
+        defaultMap.delete(rpcId);
+        if (entry && now - entry.createdAt <= RPC_ENTRY_TTL_MS) {
+          return entry;
+        }
+      }
+    }
+
+    return undefined;
+  }
+
+  private cleanupExpiredRpcs(now = Date.now()): void {
+    for (const [sessionKey, map] of this.sessionRpcMaps.entries()) {
+      for (const [rpcId, entry] of map.entries()) {
+        if (now - entry.createdAt > RPC_ENTRY_TTL_MS) {
+          map.delete(rpcId);
+        }
+      }
+      if (map.size === 0) {
+        this.sessionRpcMaps.delete(sessionKey);
+      }
+    }
+  }
+
+  private isPolicyEvaluatedMethod(method?: string): boolean {
+    if (!method) return false;
+    return (
+      method === 'tools/call' ||
+      method === 'sampling/createMessage' ||
+      method === 'elicitation/create' ||
+      method.startsWith('tasks/')
+    );
+  }
+
+  private evaluatePolicyForMcp(
+    method: string,
+    params: unknown,
+    sessionId?: string,
+    principal?: string,
+    traceId?: string
+  ): { blocked: boolean; decision: PolicyDecision } | null {
+    if (!this.policyFirewall || !this.isPolicyEvaluatedMethod(method)) {
+      return null;
+    }
+    const paramsObj =
+      params && typeof params === 'object' && !Array.isArray(params)
+        ? (params as Record<string, unknown>)
+        : {};
+    const toolName =
+      method === 'tools/call' && typeof paramsObj.name === 'string' ? paramsObj.name : undefined;
+    const args =
+      method === 'tools/call' &&
+      paramsObj.arguments &&
+      typeof paramsObj.arguments === 'object' &&
+      !Array.isArray(paramsObj.arguments)
+        ? (paramsObj.arguments as Record<string, unknown>)
+        : paramsObj;
+
+    const decision = this.policyFirewall.evaluate({
+      action: method,
+      principal,
+      toolName,
+      resource: toolName ?? method,
+      args,
+      sessionId,
+      metadata: traceId ? { traceId } : undefined
+    });
+
+    this.session.recordPolicyReceipt(decision.receipt);
+    this.session.recordEvent(
+      'policy_decision',
+      'proxy',
+      `Policy ${decision.effect}: ${method}${toolName ? `(${toolName})` : ''} [${decision.ruleId}]`,
+      {
+        action: method,
+        toolName,
+        effect: decision.effect,
+        ruleId: decision.ruleId,
+        reason: decision.reason,
+        receipt: decision.receipt
+      },
+      {
+        mcpMethod: method,
+        ...(sessionId ? { mcpSessionId: sessionId } : {}),
+        ...(traceId ? { traceId } : {})
+      }
+    );
+
+    const blocked =
+      decision.effect === 'deny' || (decision.effect === 'require_approval' && this.strictPolicy);
+    return { blocked, decision };
+  }
+
   private recordMcpResponseMessage(
     resMsg: Record<string, any>,
-    rpcMap: Map<string | number, PendingHttpRpc>,
     fallbackStartTime: number,
     mcpProtocolVersion?: string,
     mcpSessionId?: string
   ): { blocked: boolean; alerts: ToolPinAlert[] } {
     const rpcId = resMsg.id;
-    const pending = rpcId !== undefined ? rpcMap.get(rpcId) : undefined;
-    if (pending) {
-      rpcMap.delete(rpcId);
-    }
+    const pending = this.consumePendingRpc(mcpSessionId, rpcId);
 
     const durationMs = Math.max(
       0,
@@ -397,6 +571,16 @@ export class HttpProxy extends EventEmitter {
         baseMeta
       );
       this.auditIfNeeded(ev, resMsg);
+      const policyOutcome = this.evaluatePolicyForMcp(
+        resMsg.method,
+        resMsg.params,
+        mcpSessionId,
+        undefined,
+        ev.traceId
+      );
+      if (policyOutcome?.blocked) {
+        return { blocked: true, alerts: [] };
+      }
       return { blocked: false, alerts: [] };
     }
 
@@ -564,7 +748,40 @@ export class HttpProxy extends EventEmitter {
         this.updateSessionMcpMetadata(incomingProtoVersion, incomingSessionId);
       }
 
-      const rpcMap = new Map<string | number, PendingHttpRpc>();
+      const targetReqUrl = this.buildTargetUrl(rawPath);
+      let authPrincipal = this.getHeaderString(clientReq.headers, 'x-agent-principal');
+      if (this.policyFirewall && (rawPath.includes('/mcp') || Boolean(mcpSessionId))) {
+        const firstTaskId = Array.isArray(parsedBody)
+          ? parsedBody.find((it) => typeof it?.params?.taskId === 'string')?.params?.taskId
+          : typeof parsedBody?.params?.taskId === 'string'
+            ? parsedBody.params.taskId
+            : undefined;
+        const authAudit = this.policyFirewall.auditAuthContext(
+          clientReq.headers,
+          targetReqUrl.href,
+          method,
+          {
+            principal: authPrincipal,
+            taskId: firstTaskId
+          }
+        );
+        if (authAudit.principal) {
+          authPrincipal = authAudit.principal;
+        }
+        if (!authAudit.compliant && authAudit.findings.length > 0) {
+          this.session.recordEvent(
+            'error',
+            'proxy',
+            `OAuth 2.1 Audit (${authAudit.findings[0].code}): ${authAudit.findings[0].message}`,
+            { authAudit, path: rawPath },
+            {
+              ...(mcpSessionId ? { mcpSessionId } : {}),
+              ...(mcpProtocolVersion ? { mcpProtocolVersion } : {})
+            }
+          );
+        }
+      }
+
       const localBatchResponses: any[] = [];
       let traceparentToForward = incomingTraceparent;
       let bodyModified = false;
@@ -643,6 +860,41 @@ export class HttpProxy extends EventEmitter {
           }
 
           this.auditIfNeeded(reqEvent, eventPayload);
+
+          // Policy Firewall
+          if (rpcMethod) {
+            const policyOutcome = this.evaluatePolicyForMcp(
+              rpcMethod,
+              item.params,
+              mcpSessionId,
+              authPrincipal,
+              reqEvent.traceId
+            );
+            if (policyOutcome?.blocked) {
+              const { decision } = policyOutcome;
+              const errorPayload = {
+                jsonrpc: '2.0',
+                id: item.id ?? null,
+                error: {
+                  code: -32003,
+                  message: `Blocked by agentwire policy firewall [${decision.ruleId}]: ${decision.reason}`,
+                  data: {
+                    effect: decision.effect,
+                    ruleId: decision.ruleId,
+                    receipt: decision.receipt
+                  }
+                }
+              };
+              if (!isBatch) {
+                this.sendJsonResponse(clientRes, 403, errorPayload);
+                return;
+              }
+              if (item.id !== undefined) {
+                localBatchResponses.push(errorPayload);
+              }
+              continue;
+            }
+          }
 
           // Chaos Engine
           if (this.chaosEngine) {
@@ -751,7 +1003,7 @@ export class HttpProxy extends EventEmitter {
           }
 
           if (item.id !== undefined) {
-            rpcMap.set(item.id, {
+            this.trackPendingRpc(mcpSessionId, item.id, {
               method: rpcMethod,
               toolName: isToolCall ? toolName : undefined,
               startTime: performance.now(),
@@ -829,7 +1081,6 @@ export class HttpProxy extends EventEmitter {
       }
 
       // Forward request to target preserving base path prefix and query string
-      const targetReqUrl = this.buildTargetUrl(rawPath);
       const headers: http.OutgoingHttpHeaders = {
         ...clientReq.headers,
         host: this.targetUrl.host
@@ -919,7 +1170,6 @@ export class HttpProxy extends EventEmitter {
                     if (this.isJsonRpcObject(item)) {
                       this.recordMcpResponseMessage(
                         item,
-                        rpcMap,
                         requestStart,
                         resProtoVersion,
                         resSessionId
@@ -931,7 +1181,6 @@ export class HttpProxy extends EventEmitter {
                 if (this.isJsonRpcObject(parsed)) {
                   this.recordMcpResponseMessage(
                     parsed,
-                    rpcMap,
                     requestStart,
                     resProtoVersion,
                     resSessionId
@@ -987,18 +1236,33 @@ export class HttpProxy extends EventEmitter {
               }
             };
 
+            let pausedForDrain = false;
             targetRes.on('data', (chunk: Buffer | string) => {
               const str = typeof chunk === 'string' ? chunk : chunk.toString('utf-8');
               if (!clientRes.destroyed && !clientRes.writableEnded) {
-                clientRes.write(chunk);
+                const canContinue = clientRes.write(chunk);
+                if (!canContinue && !pausedForDrain && !targetRes.destroyed) {
+                  pausedForDrain = true;
+                  targetRes.pause();
+                  clientRes.once('drain', () => {
+                    pausedForDrain = false;
+                    if (!targetRes.destroyed && !targetRes.readableEnded) {
+                      targetRes.resume();
+                    }
+                  });
+                }
               }
 
               sseBuffer += str;
+              let offset = 0;
               let newlineIdx: number;
-              while ((newlineIdx = sseBuffer.indexOf('\n')) !== -1) {
-                const line = sseBuffer.slice(0, newlineIdx);
-                sseBuffer = sseBuffer.slice(newlineIdx + 1);
+              while ((newlineIdx = sseBuffer.indexOf('\n', offset)) !== -1) {
+                const line = sseBuffer.slice(offset, newlineIdx);
+                offset = newlineIdx + 1;
                 processSseLine(line);
+              }
+              if (offset > 0) {
+                sseBuffer = offset < sseBuffer.length ? sseBuffer.slice(offset) : '';
               }
             });
 
@@ -1085,7 +1349,6 @@ export class HttpProxy extends EventEmitter {
                 if (this.isJsonRpcObject(item)) {
                   const res = this.recordMcpResponseMessage(
                     item,
-                    rpcMap,
                     requestStart,
                     resProtoVersion,
                     resSessionId
@@ -1100,7 +1363,6 @@ export class HttpProxy extends EventEmitter {
             } else if (this.isJsonRpcObject(parsedRes)) {
               const res = this.recordMcpResponseMessage(
                 parsedRes,
-                rpcMap,
                 requestStart,
                 resProtoVersion,
                 resSessionId

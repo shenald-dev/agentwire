@@ -23,7 +23,20 @@ import { TrajectoryEvaluator } from '../core/eval-engine.js';
 import { TestGenerator } from '../generators/reproduction-generator.js';
 import { KvCacheAnalyzer } from '../core/kv-cache-analyzer.js';
 import { ToolPinStore, VerifiablePrompt, VerifiableTool } from '../core/tool-pin-store.js';
-import { KvCacheAnalysis, ToolPinAlert, ToolPinRecord, WireEvent } from '../types.js';
+import { PolicyFirewall, AuthAuditFinding } from '../core/policy-firewall.js';
+import { ReplayEngine } from '../core/replay-engine.js';
+import {
+  CausalGraph,
+  CounterfactualMutation,
+  KvCacheAnalysis,
+  PolicyContext,
+  PolicyReceipt,
+  SerializedSession,
+  ToolPinAlert,
+  ToolPinRecord,
+  TrajectoryEvaluation,
+  WireEvent
+} from '../types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,6 +49,7 @@ export interface WebServerOptions {
   breakpointEngine: BreakpointEngine;
   mockEngine?: MockEngine;
   chaosEngine?: ChaosEngine;
+  policyFirewall?: PolicyFirewall;
   port?: number;
   host?: string;
   authToken?: string;
@@ -58,6 +72,7 @@ export class WebServer {
   private breakpointEngine: BreakpointEngine;
   private mockEngine: MockEngine;
   private chaosEngine: ChaosEngine;
+  private policyFirewall: PolicyFirewall;
   private port: number;
   private actualPort?: number;
   private host: string;
@@ -66,12 +81,16 @@ export class WebServer {
   private publicDir: string;
   private sseClients: Set<http.ServerResponse> = new Set();
   private sockets: Set<net.Socket> = new Set();
+  private cachedDag?: { key: string; value: CausalGraph };
+  private cachedEval?: { key: string; value: TrajectoryEvaluation };
+  private cachedSessionExport?: { key: string; value: SerializedSession };
 
   constructor(options: WebServerOptions) {
     this.session = options.session;
     this.breakpointEngine = options.breakpointEngine;
     this.mockEngine = options.mockEngine || new MockEngine();
     this.chaosEngine = options.chaosEngine || new ChaosEngine();
+    this.policyFirewall = options.policyFirewall || new PolicyFirewall({ rulepack: 'mcp-standard' });
     this.port = options.port ?? 4400;
     this.host = options.host ?? '127.0.0.1';
     this.authToken = options.authToken;
@@ -228,6 +247,46 @@ export class WebServer {
     return timingSafeEqual(expectedBuf, actualBuf);
   }
 
+  private getCacheKey(): string {
+    return `${this.session.getRevision()}:${this.session.getActiveBranchId()}`;
+  }
+
+  private getMemoizedExportJson(): SerializedSession {
+    const key = this.getCacheKey();
+    if (!this.cachedSessionExport || this.cachedSessionExport.key !== key) {
+      this.cachedSessionExport = { key, value: this.session.exportJson() };
+    }
+    return this.cachedSessionExport.value;
+  }
+
+  private getMemoizedCausalGraph(): CausalGraph {
+    const key = this.getCacheKey();
+    if (!this.cachedDag || this.cachedDag.key !== key) {
+      this.cachedDag = { key, value: this.session.getCausalGraph() };
+    }
+    return this.cachedDag.value;
+  }
+
+  private getMemoizedEvaluation(): TrajectoryEvaluation {
+    const key = this.getCacheKey();
+    if (!this.cachedEval || this.cachedEval.key !== key) {
+      this.cachedEval = { key, value: this.session.evaluateTrajectory() };
+    }
+    return this.cachedEval.value;
+  }
+
+  private collectPolicyReceipts(): PolicyReceipt[] {
+    const seen = new Set<string>();
+    const merged: PolicyReceipt[] = [];
+    for (const r of [...this.session.getPolicyReceipts(), ...this.policyFirewall.getReceipts()]) {
+      if (!seen.has(r.receiptId)) {
+        seen.add(r.receiptId);
+        merged.push(r);
+      }
+    }
+    return merged;
+  }
+
   private sendJson(res: http.ServerResponse, statusCode: number, data: unknown): void {
     res.writeHead(statusCode, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
@@ -294,18 +353,75 @@ export class WebServer {
     }
 
     if (pathname === '/api/session' && method === 'GET') {
-      this.sendJson(res, 200, this.session.exportJson());
+      this.sendJson(res, 200, this.getMemoizedExportJson());
       return;
     }
 
     if (pathname === '/api/eval' && method === 'GET') {
-      const evaluation = TrajectoryEvaluator.evaluate(this.session.exportJson());
-      this.sendJson(res, 200, evaluation);
+      this.sendJson(res, 200, this.getMemoizedEvaluation());
       return;
     }
 
     if (pathname === '/api/dag' && method === 'GET') {
-      this.sendJson(res, 200, this.session.getCausalGraph());
+      this.sendJson(res, 200, this.getMemoizedCausalGraph());
+      return;
+    }
+
+    if (pathname === '/api/policy' && method === 'GET') {
+      const receipts = this.collectPolicyReceipts();
+      const chainStatus = this.policyFirewall.verifyReceiptChain(receipts);
+      const authFindings: AuthAuditFinding[] = [];
+      for (const ev of this.session.getEvents()) {
+        if (Array.isArray(ev.metadata?.authFindings)) {
+          authFindings.push(...(ev.metadata.authFindings as AuthAuditFinding[]));
+        } else if (Array.isArray(ev.metadata?.authAudit?.findings)) {
+          authFindings.push(...(ev.metadata.authAudit.findings as AuthAuditFinding[]));
+        }
+      }
+      this.sendJson(res, 200, {
+        defaultEffect: this.policyFirewall.getDefaultEffect(),
+        rules: this.policyFirewall.getRules(),
+        receipts,
+        chainStatus,
+        authFindings
+      });
+      return;
+    }
+
+    if (pathname === '/api/policy/evaluate' && method === 'POST') {
+      this.handleJsonMutation(req, res, (data) => {
+        if (!data || typeof data.action !== 'string' || data.action.trim().length === 0) {
+          this.sendJson(res, 400, { ok: false, error: 'Missing required PolicyContext.action' });
+          return;
+        }
+        const ctx: PolicyContext = {
+          action: data.action.trim(),
+          principal: typeof data.principal === 'string' ? data.principal : undefined,
+          resource: typeof data.resource === 'string' ? data.resource : undefined,
+          toolName: typeof data.toolName === 'string' ? data.toolName : undefined,
+          args: data.args && typeof data.args === 'object' && !Array.isArray(data.args) ? data.args : undefined,
+          estimatedCostUsd: typeof data.estimatedCostUsd === 'number' ? data.estimatedCostUsd : undefined,
+          sessionId: typeof data.sessionId === 'string' ? data.sessionId : this.session.id,
+          stepIndex: typeof data.stepIndex === 'number' ? data.stepIndex : undefined,
+          metadata: data.metadata && typeof data.metadata === 'object' ? data.metadata : undefined
+        };
+        const decision = this.policyFirewall.evaluate(ctx);
+        if (data.record !== false) {
+          this.session.recordPolicyReceipt(decision.receipt);
+          this.broadcastSse({ type: 'policy_decision', data: decision });
+        }
+        this.sendJson(res, 200, decision);
+      });
+      return;
+    }
+
+    if (pathname === '/api/flight-recorder' && method === 'GET') {
+      this.sendJson(res, 200, {
+        stats: this.session.getFlightRecorderStats(),
+        goalDrift: this.session.getGoalDriftReport(),
+        activeBranchId: this.session.getActiveBranchId(),
+        branches: this.session.getBranches()
+      });
       return;
     }
 
@@ -418,6 +534,51 @@ export class WebServer {
       this.sendJson(res, 200, {
         activeBranchId: this.session.getActiveBranchId(),
         branches: this.session.getBranches()
+      });
+      return;
+    }
+
+    const counterfactualMatch = /^\/api\/branches\/([^/]+)\/counterfactual$/.exec(pathname);
+    if (counterfactualMatch && method === 'POST') {
+      const targetBranchId = decodeURIComponent(counterfactualMatch[1]);
+      this.handleJsonMutation(req, res, async (data) => {
+        const forkStepIndex = Number(data?.forkStepIndex);
+        if (!Number.isInteger(forkStepIndex) || forkStepIndex < 0) {
+          this.sendJson(res, 400, { ok: false, error: 'Invalid forkStepIndex' });
+          return;
+        }
+        if (targetBranchId && targetBranchId !== 'active' && targetBranchId !== this.session.getActiveBranchId()) {
+          const switched = this.session.switchBranch(targetBranchId);
+          if (!switched) {
+            this.sendJson(res, 404, { ok: false, error: `Branch not found: ${targetBranchId}` });
+            return;
+          }
+        }
+        const mutation: CounterfactualMutation =
+          data?.mutation && typeof data.mutation === 'object' ? data.mutation : {};
+        const name = typeof data?.name === 'string' && data.name.trim().length > 0 ? data.name.trim() : undefined;
+        try {
+          const engine = new ReplayEngine();
+          const result = await engine.replayCounterfactual(this.session, {
+            forkStepIndex,
+            mutation,
+            description: name
+          });
+          const exported = this.getMemoizedExportJson();
+          const branches = this.session.getBranches();
+          const activeBranchId = this.session.getActiveBranchId();
+          this.broadcastSse({
+            type: 'branch_created',
+            activeBranchId,
+            branches,
+            session: exported,
+            counterfactual: result,
+            cost: this.session.getCostEvaluation()
+          });
+          this.sendJson(res, 200, result);
+        } catch (err: any) {
+          this.sendJson(res, 400, { ok: false, error: err?.message || 'Counterfactual replay failed' });
+        }
       });
       return;
     }

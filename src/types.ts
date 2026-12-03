@@ -29,7 +29,10 @@ export type EventKind =
   | 'sampling_request'
   | 'task_update'
   | 'kv_cache_break'
-  | 'replay_result';
+  | 'replay_result'
+  | 'policy_decision'
+  | 'goal_drift'
+  | 'counterfactual_replay';
 
 export interface WireTokenMetrics {
   totalEstimatedTokens: number;
@@ -191,6 +194,9 @@ export interface WireEvent {
   kvCacheAnalysis?: KvCacheAnalysis;
   toolPinAlerts?: ToolPinAlert[];
   audited?: boolean;
+  policyDecision?: PolicyDecision;
+  policyReceipt?: PolicyReceipt;
+  goalDrift?: GoalDriftReport;
 }
 
 export interface BreakpointRule {
@@ -231,7 +237,132 @@ export interface TimeTravelBranch {
   createdAt: number;
   description: string;
   parentBranchId?: string;
+  forkIndex?: number;
+  deltaEvents?: WireEvent[];
   eventsSnapshot?: WireEvent[];
+}
+
+export type PolicyEffect = 'allow' | 'deny' | 'require_approval';
+
+export interface PolicyArgGuard {
+  field?: string;
+  check: 'path_traversal' | 'ssrf' | 'command_injection' | 'numeric_bounds' | 'regex';
+  pattern?: string;
+  min?: number;
+  max?: number;
+}
+
+export interface PolicyRule {
+  id: string;
+  enabled?: boolean;
+  effect: PolicyEffect;
+  actions: string[];
+  principals?: string[];
+  resourcePattern?: string;
+  argGuards?: PolicyArgGuard[];
+  maxCostUsd?: number;
+  description?: string;
+  priority?: number;
+}
+
+export interface PolicyContext {
+  action: string;
+  principal?: string;
+  resource?: string;
+  toolName?: string;
+  args?: Record<string, unknown>;
+  estimatedCostUsd?: number;
+  sessionId?: string;
+  stepIndex?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface PolicyReceipt {
+  receiptId: string;
+  timestamp: number;
+  decisionHash: string;
+  prevReceiptHash: string;
+  hmac?: string;
+  ruleId: string;
+  effect: PolicyEffect;
+  reason: string;
+  action: string;
+  principal?: string;
+  resource?: string;
+}
+
+export interface PolicyDecision {
+  allowed: boolean;
+  effect: PolicyEffect;
+  ruleId: string;
+  reason: string;
+  receipt: PolicyReceipt;
+  requiresApproval?: boolean;
+}
+
+export interface GoalDriftReport {
+  score: number; // 0..1
+  drifted: boolean;
+  baselineTopics: string[];
+  currentTopics: string[];
+  turnSimilarity?: number;
+  ralphLoopRisk?: number;
+  reason?: string;
+}
+
+export interface CounterfactualMutation {
+  toolResponseOverride?:
+    | Record<string, unknown>
+    | ((stepIndex: number, toolName: string, args: Record<string, unknown>) => unknown);
+  systemPromptOverride?: string;
+  policyRuleOverride?: PolicyRule[];
+  description?: string;
+}
+
+export interface CounterfactualResult {
+  branchId: string;
+  forkStepIndex: number;
+  verdict: 'improved' | 'regressed' | 'neutral';
+  costDeltaUsd: number;
+  latencyDeltaMs: number;
+  securityDelta: number;
+  goalDriftDelta: number;
+  overallScoreDelta?: number;
+  diffSummary: string;
+  baselineEvaluation?: TrajectoryEvaluation;
+  counterfactualEvaluation?: TrajectoryEvaluation;
+}
+
+export interface FlightRecorderStats {
+  branchCount: number;
+  activeBranchId: string;
+  totalDeltaEvents: number;
+  materializedEvents: number;
+  walPath?: string;
+  walEntriesWritten: number;
+  walBytesWritten: number;
+  pendingWalWrites: number;
+}
+
+export interface WalEntry {
+  seq: number;
+  timestamp: number;
+  sessionId: string;
+  branchId: string;
+  type: 'event' | 'branch' | 'policy_receipt' | 'checkpoint';
+  event?: WireEvent;
+  branch?: TimeTravelBranch;
+  receipt?: PolicyReceipt;
+  checksum?: string;
+}
+
+export interface SessionOptions {
+  pinFile?: string;
+  strictPins?: boolean;
+  walPath?: string;
+  policyRules?: PolicyRule[];
+  policyDefaultEffect?: PolicyEffect;
+  policyHmacSecret?: string;
 }
 
 export interface SerializedSession {
@@ -252,6 +383,9 @@ export interface SerializedSession {
   causalGraph?: CausalGraph;
   mcpProtocolVersion?: string;
   mcpSessionId?: string;
+  policyReceipts?: PolicyReceipt[];
+  goalDriftReport?: GoalDriftReport;
+  flightRecorderStats?: FlightRecorderStats;
 }
 
 export interface AgentwireOptions {
@@ -272,4 +406,6 @@ export interface AgentwireOptions {
   maxBodyBytes?: number;
   upstreamTimeoutMs?: number;
   otlpEndpoint?: string;
+  walPath?: string;
+  policyRules?: PolicyRule[];
 }

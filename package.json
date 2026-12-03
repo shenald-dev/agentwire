@@ -1,6 +1,6 @@
 {
   "name": "@shenald/agentwire",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "The Wireshark & Live Time-Travel Debugger for AI Agents & MCP Workflows",
   "keywords": [
     "ai-agents",

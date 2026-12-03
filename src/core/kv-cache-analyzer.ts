@@ -1,9 +1,11 @@
 /**
  * agentwire - KV-Cache & Prompt-Prefix Attribution Analyzer
- * Canonicalizes multi-turn LLM prompt payloads, computes prefix-match hit ratios,
- * pinpoints exact break offsets/causes, and estimates wasted tokens and cost.
+ * Canonicalizes multi-turn LLM prompt payloads using an incremental prefix hash tree,
+ * computes prefix-match hit ratios, pinpoints exact break offsets/causes,
+ * and estimates wasted tokens and cost.
  */
 
+import { createHash } from 'node:crypto';
 import { KvCacheAnalysis } from '../types.js';
 import { getModelPricing } from '../utils/cost.js';
 import {
@@ -13,11 +15,18 @@ import {
   estimateTokensFromChars
 } from '../utils/tokens.js';
 
+interface PrefixChunk {
+  text: string;
+  hash: string;
+  rawSignature?: string;
+}
+
 interface CanonicalPromptParts {
   systemText: string;
   toolsText: string;
   messagesText: string;
   fullText: string;
+  chunks: PrefixChunk[];
   rawTools?: unknown[];
   model?: string;
 }
@@ -31,6 +40,10 @@ function isPlainObject(val: unknown): val is Record<string, unknown> {
 
 function normalizeVolatileTokens(text: string): string {
   return text.replace(TIMESTAMP_OR_NONCE_REGEX, '<VOLATILE>');
+}
+
+function hashText(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
 function sortKeysDeep(value: unknown, seen = new WeakSet<object>()): unknown {
@@ -52,126 +65,28 @@ function sortKeysDeep(value: unknown, seen = new WeakSet<object>()): unknown {
   }
 }
 
-function extractCanonicalPrompt(payload: unknown): CanonicalPromptParts | null {
-  if (payload === null || payload === undefined) return null;
+function makeHeaderChunk(label: string): PrefixChunk {
+  return { text: label, hash: hashText(label) };
+}
 
-  if (typeof payload === 'string') {
-    const trimmed = payload.trim();
-    if (!trimmed) return null;
-    return {
-      systemText: '',
-      toolsText: '',
-      messagesText: payload,
-      fullText: `[MESSAGES]\n${payload}`
-    };
-  }
+function computePrefixMatchFromChunks(prevChunks: PrefixChunk[], currChunks: PrefixChunk[]): number {
+  const minLen = Math.min(prevChunks.length, currChunks.length);
+  let matchedChars = 0;
 
-  if (!isPlainObject(payload)) return null;
+  for (let i = 0; i < minLen; i++) {
+    const p = prevChunks[i];
+    const c = currChunks[i];
+    const sep = i > 0 ? 1 : 0; // '\n' separator between chunks
 
-  // Unwrap nested request envelope if present
-  const source: Record<string, unknown> = isPlainObject(payload.request)
-    ? payload.request
-    : isPlainObject(payload.params)
-      ? payload.params
-      : payload;
-
-  const model = typeof source.model === 'string' ? source.model : typeof payload.model === 'string' ? payload.model : undefined;
-
-  const explicitSystem =
-    source.system ?? source.systemInstruction ?? source.system_instruction ?? source.instructions;
-  const rawTools = Array.isArray(source.tools)
-    ? source.tools
-    : Array.isArray(source.functions)
-      ? source.functions
-      : undefined;
-
-  const rawMessages = Array.isArray(source.messages)
-    ? source.messages
-    : Array.isArray(source.contents)
-      ? source.contents
-      : Array.isArray(source.input)
-        ? source.input
-        : undefined;
-
-  const scalarPrompt =
-    typeof source.prompt === 'string'
-      ? source.prompt
-      : typeof source.input === 'string'
-        ? source.input
-        : typeof source.text === 'string'
-          ? source.text
-          : undefined;
-
-  if (
-    explicitSystem === undefined &&
-    rawTools === undefined &&
-    rawMessages === undefined &&
-    scalarPrompt === undefined
-  ) {
-    return null;
-  }
-
-  // Separate leading system/developer messages if explicitSystem is not provided
-  const systemItems: unknown[] = [];
-  if (explicitSystem !== undefined) {
-    systemItems.push(explicitSystem);
-  }
-
-  const nonSystemMessages: unknown[] = [];
-  if (rawMessages) {
-    for (const msg of rawMessages) {
-      if (
-        explicitSystem === undefined &&
-        nonSystemMessages.length === 0 &&
-        isPlainObject(msg) &&
-        (msg.role === 'system' || msg.role === 'developer')
-      ) {
-        systemItems.push(msg);
-      } else {
-        nonSystemMessages.push(msg);
-      }
+    if (p.hash === c.hash && p.text === c.text) {
+      matchedChars += sep + c.text.length;
+    } else {
+      matchedChars += sep + commonPrefixLength(p.text, c.text);
+      return matchedChars;
     }
   }
 
-  const systemText =
-    systemItems.length === 0
-      ? ''
-      : systemItems.length === 1
-        ? canonicalizePromptText(
-            typeof systemItems[0] === 'string' ? systemItems[0] : sortKeysDeep(systemItems[0])
-          )
-        : systemItems
-            .map((item) =>
-              canonicalizePromptText(typeof item === 'string' ? item : sortKeysDeep(item))
-            )
-            .join('\n');
-
-  // Serialize tools item-by-item so order drift is preserved in toolsText
-  const toolsText = rawTools
-    ? rawTools.map((t) => canonicalizePromptText(sortKeysDeep(t))).join('\n')
-    : '';
-
-  // Serialize messages line-by-line so clean appends match 100% of the prior prefix
-  const messagesText = rawMessages
-    ? nonSystemMessages.map((m) => canonicalizePromptText(sortKeysDeep(m))).join('\n')
-    : scalarPrompt ?? '';
-
-  const sections: string[] = [];
-  if (systemText) sections.push(`[SYSTEM]\n${systemText}`);
-  if (toolsText) sections.push(`[TOOLS]\n${toolsText}`);
-  if (messagesText) sections.push(`[MESSAGES]\n${messagesText}`);
-
-  const fullText = sections.join('\n');
-  if (!fullText) return null;
-
-  return {
-    systemText,
-    toolsText,
-    messagesText,
-    fullText,
-    rawTools,
-    model
-  };
+  return matchedChars;
 }
 
 function sameToolsUnordered(a?: unknown[], b?: unknown[]): boolean {
@@ -188,6 +103,12 @@ export class KvCacheAnalyzer {
   private model: string;
   private history: KvCacheAnalysis[] = [];
   private previousParts: CanonicalPromptParts | null = null;
+  private readonly objectChunkCache = new WeakMap<object, PrefixChunk>();
+  private readonly headerChunks = {
+    system: makeHeaderChunk('[SYSTEM]'),
+    tools: makeHeaderChunk('[TOOLS]'),
+    messages: makeHeaderChunk('[MESSAGES]')
+  };
 
   constructor(model = 'default') {
     this.model = model || 'default';
@@ -197,8 +118,217 @@ export class KvCacheAnalyzer {
     this.model = model || 'default';
   }
 
+  private canonicalizeItemChunk(item: unknown, prevChunk?: PrefixChunk): PrefixChunk {
+    if (typeof item === 'string') {
+      if (prevChunk && prevChunk.rawSignature === item) {
+        return prevChunk;
+      }
+      const text = canonicalizePromptText(item);
+      return {
+        text,
+        hash: hashText(text),
+        rawSignature: item
+      };
+    }
+
+    if (typeof item === 'object' && item !== null) {
+      const cached = this.objectChunkCache.get(item);
+      if (cached) return cached;
+
+      // Fast path for re-parsed JSON objects: compare native C++ JSON.stringify against prior chunk
+      let rawSignature: string | undefined;
+      try {
+        rawSignature = JSON.stringify(item);
+        if (prevChunk && prevChunk.rawSignature === rawSignature) {
+          this.objectChunkCache.set(item, prevChunk);
+          return prevChunk;
+        }
+      } catch {
+        rawSignature = undefined;
+      }
+
+      const text = canonicalizePromptText(sortKeysDeep(item));
+      const chunk: PrefixChunk = {
+        text,
+        hash: hashText(text),
+        ...(rawSignature !== undefined ? { rawSignature } : {})
+      };
+      this.objectChunkCache.set(item, chunk);
+      return chunk;
+    }
+
+    const text = canonicalizePromptText(item);
+    return { text, hash: hashText(text) };
+  }
+
+  private extractCanonicalPrompt(payload: unknown): CanonicalPromptParts | null {
+    if (payload === null || payload === undefined) return null;
+
+    if (typeof payload === 'string') {
+      const trimmed = payload.trim();
+      if (!trimmed) return null;
+      const msgChunk: PrefixChunk = { text: payload, hash: hashText(payload), rawSignature: payload };
+      return {
+        systemText: '',
+        toolsText: '',
+        messagesText: payload,
+        fullText: `[MESSAGES]\n${payload}`,
+        chunks: [this.headerChunks.messages, msgChunk]
+      };
+    }
+
+    if (!isPlainObject(payload)) return null;
+
+    const source: Record<string, unknown> = isPlainObject(payload.request)
+      ? payload.request
+      : isPlainObject(payload.params)
+        ? payload.params
+        : payload;
+
+    const model =
+      typeof source.model === 'string'
+        ? source.model
+        : typeof payload.model === 'string'
+          ? payload.model
+          : undefined;
+
+    const explicitSystem =
+      source.system ?? source.systemInstruction ?? source.system_instruction ?? source.instructions;
+    const rawTools = Array.isArray(source.tools)
+      ? source.tools
+      : Array.isArray(source.functions)
+        ? source.functions
+        : undefined;
+
+    const rawMessages = Array.isArray(source.messages)
+      ? source.messages
+      : Array.isArray(source.contents)
+        ? source.contents
+        : Array.isArray(source.input)
+          ? source.input
+          : undefined;
+
+    const scalarPrompt =
+      typeof source.prompt === 'string'
+        ? source.prompt
+        : typeof source.input === 'string'
+          ? source.input
+          : typeof source.text === 'string'
+            ? source.text
+            : undefined;
+
+    if (
+      explicitSystem === undefined &&
+      rawTools === undefined &&
+      rawMessages === undefined &&
+      scalarPrompt === undefined
+    ) {
+      return null;
+    }
+
+    const systemItems: unknown[] = [];
+    if (explicitSystem !== undefined) {
+      systemItems.push(explicitSystem);
+    }
+
+    const nonSystemMessages: unknown[] = [];
+    if (rawMessages) {
+      for (const msg of rawMessages) {
+        if (
+          explicitSystem === undefined &&
+          nonSystemMessages.length === 0 &&
+          isPlainObject(msg) &&
+          (msg.role === 'system' || msg.role === 'developer')
+        ) {
+          systemItems.push(msg);
+        } else {
+          nonSystemMessages.push(msg);
+        }
+      }
+    }
+
+    const prevChunks = this.previousParts?.chunks || [];
+    const chunks: PrefixChunk[] = [];
+    let prevCursor = 0;
+
+    // 1. System section
+    const systemTexts: string[] = [];
+    if (systemItems.length > 0) {
+      chunks.push(this.headerChunks.system);
+      if (prevChunks[prevCursor]?.hash === this.headerChunks.system.hash) {
+        prevCursor++;
+      }
+      for (const item of systemItems) {
+        const chunk = this.canonicalizeItemChunk(item, prevChunks[prevCursor]);
+        chunks.push(chunk);
+        systemTexts.push(chunk.text);
+        prevCursor++;
+      }
+    }
+    const systemText = systemTexts.join('\n');
+
+    // 2. Tools section
+    const toolTexts: string[] = [];
+    if (rawTools && rawTools.length > 0) {
+      chunks.push(this.headerChunks.tools);
+      if (prevChunks[prevCursor]?.hash === this.headerChunks.tools.hash) {
+        prevCursor++;
+      }
+      for (const tool of rawTools) {
+        const chunk = this.canonicalizeItemChunk(tool, prevChunks[prevCursor]);
+        chunks.push(chunk);
+        toolTexts.push(chunk.text);
+        prevCursor++;
+      }
+    }
+    const toolsText = toolTexts.join('\n');
+
+    // 3. Messages section
+    const messageTexts: string[] = [];
+    if (rawMessages && nonSystemMessages.length > 0) {
+      chunks.push(this.headerChunks.messages);
+      if (prevChunks[prevCursor]?.hash === this.headerChunks.messages.hash) {
+        prevCursor++;
+      }
+      for (const msg of nonSystemMessages) {
+        const chunk = this.canonicalizeItemChunk(msg, prevChunks[prevCursor]);
+        chunks.push(chunk);
+        messageTexts.push(chunk.text);
+        prevCursor++;
+      }
+    } else if (!rawMessages && scalarPrompt && scalarPrompt.length > 0) {
+      chunks.push(this.headerChunks.messages);
+      const scalarChunk: PrefixChunk = {
+        text: scalarPrompt,
+        hash: hashText(scalarPrompt),
+        rawSignature: scalarPrompt
+      };
+      chunks.push(scalarChunk);
+      messageTexts.push(scalarPrompt);
+    }
+    const messagesText = messageTexts.join('\n');
+
+    const sections: string[] = [];
+    if (systemText) sections.push(`[SYSTEM]\n${systemText}`);
+    if (toolsText) sections.push(`[TOOLS]\n${toolsText}`);
+    if (messagesText) sections.push(`[MESSAGES]\n${messagesText}`);
+
+    const fullText = sections.join('\n');
+    if (!fullText) return null;
+
+    return {
+      systemText,
+      toolsText,
+      messagesText,
+      fullText,
+      chunks,
+      rawTools,
+      model
+    };
+  }
+
   public analyzeTurn(payload: unknown): KvCacheAnalysis | undefined {
-    const curr = extractCanonicalPrompt(payload);
+    const curr = this.extractCanonicalPrompt(payload);
     if (!curr) return undefined;
 
     const turnIndex = this.history.length;
@@ -221,7 +351,7 @@ export class KvCacheAnalyzer {
     }
 
     const prev = this.previousParts;
-    const prefixMatchChars = commonPrefixLength(prev.fullText, curr.fullText);
+    const prefixMatchChars = computePrefixMatchFromChunks(prev.chunks, curr.chunks);
     const prevTokensEst = estimateTextTokens(prev.fullText);
     const isCodeOrJson = /[{}\[\]:,"'<>=\+\-\*\/;()]/.test(curr.fullText.slice(0, 512));
     const prefixMatchTokensEst = Math.min(

@@ -267,7 +267,7 @@ export function renderReplayReport(report: ReplayReport): void {
   console.log();
 }
 
-export function renderBanner(version = '1.0.0', port?: number): void {
+export function renderBanner(version = '2.0.0', port?: number): void {
   console.log(`
 ${pc.cyan('  █████╗  ██████╗ ███████╗███╗   ██╗████████╗██╗    ██╗██╗██████╗ ███████╗')}
 ${pc.cyan(' ██╔══██╗██╔════╝ ██╔════╝████╗  ██║╚══██╔══╝██║    ██║██║██╔══██╗██╔════╝')}

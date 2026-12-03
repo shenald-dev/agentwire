@@ -16,7 +16,8 @@ import { BreakpointEngine } from '../core/breakpoints.js';
 import { MockEngine } from '../core/mock-engine.js';
 import { ChaosEngine } from '../core/chaos-engine.js';
 import { SecurityAuditor } from '../core/security.js';
-import { EventKind, ToolPinAlert, WireEvent } from '../types.js';
+import { PolicyFirewall } from '../core/policy-firewall.js';
+import { EventKind, PolicyDecision, ToolPinAlert, WireEvent } from '../types.js';
 
 const TRACEPARENT_REGEX = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/i;
 const MAX_PENDING_RPC_ENTRIES = 10_000;
@@ -43,6 +44,8 @@ export interface McpProxyOptions {
   breakpointEngine: BreakpointEngine;
   mockEngine?: MockEngine;
   chaosEngine?: ChaosEngine;
+  policyFirewall?: PolicyFirewall;
+  strictPolicy?: boolean;
   command: string;
   args?: string[];
   cwd?: string;
@@ -56,6 +59,8 @@ export class McpProxy extends EventEmitter {
   private breakpointEngine: BreakpointEngine;
   private mockEngine?: MockEngine;
   private chaosEngine?: ChaosEngine;
+  private policyFirewall?: PolicyFirewall;
+  private strictPolicy: boolean;
   private childProcess?: ChildProcess;
   private agentRl?: readline.Interface;
   private serverRl?: readline.Interface;
@@ -78,6 +83,8 @@ export class McpProxy extends EventEmitter {
     this.breakpointEngine = options.breakpointEngine;
     this.mockEngine = options.mockEngine;
     this.chaosEngine = options.chaosEngine;
+    this.policyFirewall = options.policyFirewall;
+    this.strictPolicy = options.strictPolicy ?? false;
     this.command = options.command;
     this.args = options.args || [];
     this.cwd = options.cwd;
@@ -278,6 +285,72 @@ export class McpProxy extends EventEmitter {
     }
   }
 
+  private isPolicyEvaluatedMethod(method?: string): boolean {
+    if (!method) return false;
+    return (
+      method === 'tools/call' ||
+      method === 'sampling/createMessage' ||
+      method === 'elicitation/create' ||
+      method.startsWith('tasks/')
+    );
+  }
+
+  private evaluatePolicyForMcp(
+    method: string,
+    params: unknown,
+    traceId?: string
+  ): { blocked: boolean; decision: PolicyDecision } | null {
+    if (!this.policyFirewall || !this.isPolicyEvaluatedMethod(method)) {
+      return null;
+    }
+
+    const paramsObj =
+      params && typeof params === 'object' && !Array.isArray(params)
+        ? (params as Record<string, unknown>)
+        : {};
+    const toolName =
+      method === 'tools/call' && typeof paramsObj.name === 'string' ? paramsObj.name : undefined;
+    const args =
+      method === 'tools/call' &&
+      paramsObj.arguments &&
+      typeof paramsObj.arguments === 'object' &&
+      !Array.isArray(paramsObj.arguments)
+        ? (paramsObj.arguments as Record<string, unknown>)
+        : paramsObj;
+
+    const decision = this.policyFirewall.evaluate({
+      action: method,
+      toolName,
+      resource: toolName ?? method,
+      args,
+      sessionId: this.session.id,
+      metadata: traceId ? { traceId } : undefined
+    });
+
+    this.session.recordPolicyReceipt(decision.receipt);
+    this.session.recordEvent(
+      'policy_decision',
+      'proxy',
+      `Policy ${decision.effect}: ${method}${toolName ? `(${toolName})` : ''} [${decision.ruleId}]`,
+      {
+        action: method,
+        toolName,
+        effect: decision.effect,
+        ruleId: decision.ruleId,
+        reason: decision.reason,
+        receipt: decision.receipt
+      },
+      {
+        mcpMethod: method,
+        ...(traceId ? { traceId } : {})
+      }
+    );
+
+    const blocked =
+      decision.effect === 'deny' || (decision.effect === 'require_approval' && this.strictPolicy);
+    return { blocked, decision };
+  }
+
   private async handleAgentLine(line: string): Promise<void> {
     const trimmed = line.trim();
     if (!trimmed) return;
@@ -365,6 +438,28 @@ export class McpProxy extends EventEmitter {
       event.mcpMethod = method;
       event.mcpProtocolVersion = protoVersion;
       this.ensureTraceContext(event, msg);
+
+      // Policy Firewall check for tools/call
+      const policyOutcome = this.evaluatePolicyForMcp('tools/call', msg.params, event.traceId);
+      if (policyOutcome?.blocked) {
+        const { decision } = policyOutcome;
+        const errorResponse = {
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: {
+            code: -32003,
+            message: `Tool call blocked by agentwire policy firewall [${decision.ruleId}]: ${decision.reason}`,
+            data: {
+              effect: decision.effect,
+              ruleId: decision.ruleId,
+              receipt: decision.receipt
+            }
+          }
+        };
+        return {
+          localResponse: rpcId !== undefined ? errorResponse : undefined
+        };
+      }
 
       // 0. Check Chaos Engine
       if (this.chaosEngine) {
@@ -496,6 +591,30 @@ export class McpProxy extends EventEmitter {
     event.mcpMethod = method;
     event.mcpProtocolVersion = protoVersion;
     this.ensureTraceContext(event, msg);
+
+    if (method) {
+      const policyOutcome = this.evaluatePolicyForMcp(method, msg.params, event.traceId);
+      if (policyOutcome?.blocked) {
+        const { decision } = policyOutcome;
+        const errorResponse = {
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: {
+            code: -32003,
+            message: `MCP request '${method}' blocked by agentwire policy firewall [${decision.ruleId}]: ${decision.reason}`,
+            data: {
+              effect: decision.effect,
+              ruleId: decision.ruleId,
+              receipt: decision.receipt
+            }
+          }
+        };
+        return {
+          localResponse: rpcId !== undefined ? errorResponse : undefined
+        };
+      }
+    }
+
     this.trackPendingRpc(rpcId, method, undefined, event);
 
     return { forward: msg };
@@ -566,6 +685,23 @@ export class McpProxy extends EventEmitter {
         ev.mcpProtocolVersion = this.mcpProtocolVersion;
         this.ensureAudited(ev, msg);
 
+        const policyOutcome = this.evaluatePolicyForMcp(method, msg.params, ev.traceId);
+        if (policyOutcome?.blocked) {
+          const { decision } = policyOutcome;
+          if (rpcId !== undefined) {
+            this.writeToServer({
+              jsonrpc: '2.0',
+              id: rpcId,
+              error: {
+                code: -32003,
+                message: `Sampling request blocked by agentwire policy firewall [${decision.ruleId}]: ${decision.reason}`,
+                data: { effect: decision.effect, ruleId: decision.ruleId, receipt: decision.receipt }
+              }
+            });
+          }
+          return undefined;
+        }
+
         const cost = this.session.getCostEvaluation();
         const evalResult = await this.breakpointEngine.evaluate(ev, cost.contextUsedPct, false);
         if (evalResult.aborted) {
@@ -605,6 +741,23 @@ export class McpProxy extends EventEmitter {
         ev.mcpProtocolVersion = this.mcpProtocolVersion;
         this.ensureAudited(ev, msg);
 
+        const policyOutcome = this.evaluatePolicyForMcp(method, msg.params, ev.traceId);
+        if (policyOutcome?.blocked) {
+          const { decision } = policyOutcome;
+          if (rpcId !== undefined) {
+            this.writeToServer({
+              jsonrpc: '2.0',
+              id: rpcId,
+              error: {
+                code: -32003,
+                message: `Elicitation request blocked by agentwire policy firewall [${decision.ruleId}]: ${decision.reason}`,
+                data: { effect: decision.effect, ruleId: decision.ruleId, receipt: decision.receipt }
+              }
+            });
+          }
+          return undefined;
+        }
+
         const cost = this.session.getCostEvaluation();
         const evalResult = await this.breakpointEngine.evaluate(ev, cost.contextUsedPct, false);
         if (evalResult.aborted) {
@@ -642,6 +795,24 @@ export class McpProxy extends EventEmitter {
         ev.rpcId = rpcId;
         ev.mcpMethod = method;
         ev.mcpProtocolVersion = this.mcpProtocolVersion;
+        if (method.startsWith('tasks/')) {
+          const policyOutcome = this.evaluatePolicyForMcp(method, msg.params, ev.traceId);
+          if (policyOutcome?.blocked) {
+            const { decision } = policyOutcome;
+            if (rpcId !== undefined) {
+              this.writeToServer({
+                jsonrpc: '2.0',
+                id: rpcId,
+                error: {
+                  code: -32003,
+                  message: `Task request blocked by agentwire policy firewall [${decision.ruleId}]: ${decision.reason}`,
+                  data: { effect: decision.effect, ruleId: decision.ruleId, receipt: decision.receipt }
+                }
+              });
+            }
+            return undefined;
+          }
+        }
         return msg;
       }
 

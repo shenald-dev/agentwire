@@ -14,7 +14,13 @@ import {
   BreakpointRule,
   ChaosRule,
   TrajectoryEvaluation,
-  CausalGraph
+  CausalGraph,
+  SessionOptions,
+  PolicyContext,
+  PolicyDecision,
+  PolicyReceipt,
+  FlightRecorderStats,
+  GoalDriftReport
 } from '../types.js';
 import { computeEventMetrics } from '../utils/tokens.js';
 import { calculateSessionCost, CostEvaluation } from '../utils/cost.js';
@@ -25,6 +31,7 @@ import { TrajectoryEvaluator } from './eval-engine.js';
 import { ToolPinStore } from './tool-pin-store.js';
 import { KvCacheAnalyzer } from './kv-cache-analyzer.js';
 import { CausalDagAnalyzer } from './causal-dag.js';
+import { FlightRecorder } from './flight-recorder.js';
 
 export interface SessionEvents {
   event: (event: WireEvent) => void;
@@ -32,12 +39,12 @@ export interface SessionEvents {
   resumed: (event: WireEvent) => void;
   branch: (branch: TimeTravelBranch) => void;
   security: (event: WireEvent) => void;
+  policy: (receipt: PolicyReceipt) => void;
 }
 
-export interface WireSessionOptions {
-  pinFile?: string;
-  strictPins?: boolean;
-}
+export interface WireSessionOptions extends SessionOptions {}
+
+export type PolicyEvaluatorFn = (ctx: PolicyContext) => PolicyDecision;
 
 const TRACE_ID_REGEX = /^[0-9a-f]{32}$/i;
 
@@ -47,8 +54,8 @@ export class WireSession extends EventEmitter {
   public updatedAt: number;
   public agentName: string;
   private events: WireEvent[] = [];
-  private branches: TimeTravelBranch[] = [];
   private activeBranchId = 'main';
+  private revision = 0;
   private totalTokens = 0;
   private promptTokensTotal = 0;
   private completionTokensTotal = 0;
@@ -58,11 +65,14 @@ export class WireSession extends EventEmitter {
   private breakpoints: BreakpointRule[] = [];
   private mocks: MockRule[] = [];
   private chaosRules: ChaosRule[] = [];
+  private policyReceipts: PolicyReceipt[] = [];
+  private policyEvaluator?: PolicyEvaluatorFn;
   private loopDetector: LoopDetector = new LoopDetector();
   private readonly traceId: string = randomBytes(16).toString('hex');
   private readonly toolPinStore: ToolPinStore;
   private readonly kvCacheAnalyzer: KvCacheAnalyzer = new KvCacheAnalyzer();
   private readonly causalDagAnalyzer: CausalDagAnalyzer = new CausalDagAnalyzer();
+  private readonly flightRecorder: FlightRecorder;
   private mcpProtocolVersion?: string;
   private mcpSessionId?: string;
   public modelKey = 'default';
@@ -76,6 +86,11 @@ export class WireSession extends EventEmitter {
     this.toolPinStore = new ToolPinStore({
       pinFile: options?.pinFile,
       strictPins: options?.strictPins
+    });
+    this.flightRecorder = new FlightRecorder({
+      sessionId: this.id,
+      walPath: options?.walPath,
+      createdAt: this.createdAt
     });
   }
 
@@ -106,11 +121,43 @@ export class WireSession extends EventEmitter {
     this.reasoningTokensTotal = reasoning;
   }
 
-  private syncActiveBranchSnapshot(): void {
-    const active = this.branches.find((b) => b.branchId === this.activeBranchId);
-    if (active) {
-      active.eventsSnapshot = [...this.events];
-    }
+  /**
+   * Returns a monotonically increasing revision counter for memoizing DAG/Eval/Export views.
+   */
+  public getRevision(): number {
+    return this.revision;
+  }
+
+  /**
+   * Attaches a PolicyFirewall evaluation hook for tool_call / MCP actions.
+   */
+  public setPolicyEvaluator(evaluator: PolicyEvaluatorFn | undefined): void {
+    this.policyEvaluator = evaluator;
+  }
+
+  /**
+   * Records a cryptographic policy receipt into the session and WAL.
+   */
+  public recordPolicyReceipt(receipt: PolicyReceipt): void {
+    this.policyReceipts.push(receipt);
+    this.revision++;
+    this.flightRecorder.appendReceipt(receipt, this.activeBranchId);
+    this.emit('policy', receipt);
+  }
+
+  public getPolicyReceipts(): PolicyReceipt[] {
+    return [...this.policyReceipts];
+  }
+
+  /**
+   * Flushes any buffered Write-Ahead Log entries to disk.
+   */
+  public async flushWal(): Promise<void> {
+    await this.flightRecorder.flush();
+  }
+
+  public getFlightRecorderStats(): FlightRecorderStats {
+    return this.flightRecorder.getStats(this.activeBranchId, this.events.length);
   }
 
   /**
@@ -207,19 +254,45 @@ export class WireSession extends EventEmitter {
       }
     }
 
-    // Loop Detection for tool calls and errors
-    if (kind === 'tool_call' || kind === 'error' || kind === 'tool_result') {
+    // Loop Detection for tool calls, errors, and goal drift
+    if (kind === 'tool_call' || kind === 'error' || kind === 'tool_result' || kind === 'prompt_turn') {
       const loopAlert = this.loopDetector.evaluate(event);
       if (loopAlert) {
         event.loopAlert = loopAlert;
       }
     }
 
-    this.events.push(event);
-    const activeBranch = this.branches.find((b) => b.branchId === this.activeBranchId);
-    if (activeBranch?.eventsSnapshot) {
-      activeBranch.eventsSnapshot.push(event);
+    // Policy Firewall hook / receipt recording
+    const metaDecision = metadata?.policyDecision as PolicyDecision | undefined;
+    const metaReceipt = metadata?.policyReceipt as PolicyReceipt | undefined;
+    if (metaDecision) {
+      event.policyDecision = metaDecision;
+      event.policyReceipt = metaDecision.receipt;
+      this.recordPolicyReceipt(metaDecision.receipt);
+    } else if (metaReceipt) {
+      event.policyReceipt = metaReceipt;
+      this.recordPolicyReceipt(metaReceipt);
+    } else if (this.policyEvaluator && kind === 'tool_call') {
+      const toolName = String(payload?.tool || payload?.name || payload?.params?.name || '');
+      const rawArgs = payload?.arguments ?? payload?.args ?? payload?.params?.arguments;
+      const decision = this.policyEvaluator({
+        action: String(metadata?.mcpMethod || 'tools/call'),
+        principal: typeof metadata?.principal === 'string' ? metadata.principal : this.agentName,
+        resource: toolName || undefined,
+        toolName: toolName || undefined,
+        args: rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : undefined,
+        sessionId: this.id,
+        stepIndex
+      });
+      event.policyDecision = decision;
+      event.policyReceipt = decision.receipt;
+      this.recordPolicyReceipt(decision.receipt);
     }
+
+    this.events.push(event);
+    this.flightRecorder.branchManager.appendEvent(this.activeBranchId, event);
+    this.flightRecorder.appendEvent(event, this.activeBranchId);
+    this.revision++;
 
     this.emit('event', event);
 
@@ -274,10 +347,27 @@ export class WireSession extends EventEmitter {
   }
 
   /**
-   * Computes trajectory evaluation & scoring
+   * Computes trajectory evaluation & scoring without cloning branches or rebuilding DAG.
    */
   public evaluateTrajectory(): TrajectoryEvaluation {
-    return TrajectoryEvaluator.evaluate(this.exportJson());
+    return TrajectoryEvaluator.evaluate({
+      version: '2.0.0',
+      sessionId: this.id,
+      createdAt: this.createdAt,
+      updatedAt: this.updatedAt,
+      agentName: this.agentName,
+      totalTokens: this.totalTokens,
+      events: this.events,
+      branches: [],
+      breakpoints: this.breakpoints
+    });
+  }
+
+  /**
+   * Evaluates semantic goal-drift and Ralph-loop risk for the active trajectory.
+   */
+  public getGoalDriftReport(): GoalDriftReport {
+    return this.loopDetector.evaluateGoalDrift(this.events);
   }
 
   /**
@@ -321,70 +411,54 @@ export class WireSession extends EventEmitter {
     if (meta.sessionId !== undefined) {
       this.mcpSessionId = meta.sessionId;
     }
+    this.revision++;
   }
 
   /**
-   * Time-Travel: Non-destructively forks from stepIndex, preserving full snapshots
-   * of all branches so the user can switch back without losing future events.
+   * Time-Travel: Non-destructively forks from stepIndex using Copy-on-Write branching,
+   * avoiding full eventsSnapshot cloning in memory.
    */
   public branchFromStep(stepIndex: number, description = 'Time-travel branch'): TimeTravelBranch {
     if (stepIndex < 0 || stepIndex >= this.events.length) {
       throw new Error(`Cannot branch from invalid step index: ${stepIndex}`);
     }
 
-    // Preserve snapshot of the current active branch before switching to the new fork
-    const existingActive = this.branches.find((b) => b.branchId === this.activeBranchId);
-    if (existingActive) {
-      existingActive.eventsSnapshot = [...this.events];
-    } else if (this.activeBranchId === 'main') {
-      this.branches.push({
-        branchId: 'main',
-        parentStepIndex: 0,
-        createdAt: this.createdAt,
-        description: 'Main trajectory',
-        eventsSnapshot: [...this.events]
-      });
-    }
-
-    const slicedEvents = this.events.slice(0, stepIndex + 1);
-    const branch: TimeTravelBranch = {
-      branchId: `branch_${randomUUID().slice(0, 6)}`,
-      parentStepIndex: stepIndex,
-      createdAt: Date.now(),
-      description,
-      parentBranchId: this.activeBranchId,
-      eventsSnapshot: [...slicedEvents]
-    };
-
-    this.branches.push(branch);
-    this.activeBranchId = branch.branchId;
-    this.events = [...slicedEvents];
+    const cowNode = this.flightRecorder.branchManager.fork(
+      this.activeBranchId,
+      stepIndex,
+      description
+    );
+    this.activeBranchId = cowNode.id;
+    this.events = this.events.slice(0, stepIndex + 1);
 
     this.recalculateTotals();
     this.loopDetector.reset();
     this.kvCacheAnalyzer.reset();
+    this.revision++;
+
+    const branch = this.flightRecorder.branchManager.toTimeTravelBranch(cowNode.id)!;
+    this.flightRecorder.appendBranch(branch, this.activeBranchId);
     this.emit('branch', branch);
     return branch;
   }
 
   /**
-   * Switches the active trajectory to a previously saved branch snapshot
+   * Switches the active trajectory to a previously saved CoW branch
    */
   public switchBranch(branchId: string): boolean {
-    const target = this.branches.find((b) => b.branchId === branchId);
-    if (!target) {
+    if (!this.flightRecorder.branchManager.hasBranch(branchId)) {
       return false;
     }
     if (branchId === this.activeBranchId) {
       return true;
     }
 
-    this.syncActiveBranchSnapshot();
-    this.activeBranchId = target.branchId;
-    this.events = [...(target.eventsSnapshot || [])];
+    this.activeBranchId = branchId;
+    this.events = this.flightRecorder.branchManager.materialize(branchId);
     this.recalculateTotals();
     this.loopDetector.reset();
     this.kvCacheAnalyzer.reset();
+    this.revision++;
     return true;
   }
 
@@ -396,14 +470,13 @@ export class WireSession extends EventEmitter {
   }
 
   /**
-   * Get all registered time-travel branches (with cloned event snapshots)
+   * Get all registered time-travel branches (with lazy eventsSnapshot getter)
    */
   public getBranches(): TimeTravelBranch[] {
-    this.syncActiveBranchSnapshot();
-    return this.branches.map((b) => ({
-      ...b,
-      ...(b.eventsSnapshot ? { eventsSnapshot: [...b.eventsSnapshot] } : {})
-    }));
+    return this.flightRecorder.branchManager
+      .getAllBranches()
+      .map((node) => this.flightRecorder.branchManager.toTimeTravelBranch(node.id)!)
+      .filter(Boolean);
   }
 
   /**
@@ -411,6 +484,7 @@ export class WireSession extends EventEmitter {
    */
   public setBreakpoints(rules: BreakpointRule[]): void {
     this.breakpoints = [...rules];
+    this.revision++;
   }
 
   public getBreakpoints(): BreakpointRule[] {
@@ -422,6 +496,7 @@ export class WireSession extends EventEmitter {
    */
   public setMocks(mocks: MockRule[]): void {
     this.mocks = [...mocks];
+    this.revision++;
   }
 
   public getMocks(): MockRule[] {
@@ -433,6 +508,7 @@ export class WireSession extends EventEmitter {
    */
   public setChaosRules(rules: ChaosRule[]): void {
     this.chaosRules = [...rules];
+    this.revision++;
   }
 
   public getChaosRules(): ChaosRule[] {
@@ -444,9 +520,8 @@ export class WireSession extends EventEmitter {
    * If redact is true, sanitizes API keys and tokens before serialization.
    */
   public exportJson(options?: { redact?: boolean }): SerializedSession {
-    this.syncActiveBranchSnapshot();
     const rawData: SerializedSession = {
-      version: '1.0.0',
+      version: '2.0.0',
       sessionId: this.id,
       createdAt: this.createdAt,
       updatedAt: this.updatedAt,
@@ -460,6 +535,8 @@ export class WireSession extends EventEmitter {
       costEvaluation: this.getCostEvaluation(),
       activeBranchId: this.activeBranchId,
       causalGraph: this.getCausalGraph(),
+      flightRecorderStats: this.getFlightRecorderStats(),
+      ...(this.policyReceipts.length > 0 ? { policyReceipts: [...this.policyReceipts] } : {}),
       ...(this.mcpProtocolVersion !== undefined
         ? { mcpProtocolVersion: this.mcpProtocolVersion }
         : {}),
@@ -482,16 +559,19 @@ export class WireSession extends EventEmitter {
     (session as any).createdAt = data.createdAt;
     session.updatedAt = data.updatedAt;
     session.events = [...(data.events || [])];
-    session.branches = (data.branches || []).map((b) => ({
-      ...b,
-      ...(b.eventsSnapshot ? { eventsSnapshot: [...b.eventsSnapshot] } : {})
-    }));
     session.activeBranchId = data.activeBranchId || 'main';
+    session.flightRecorder.branchManager.loadFromSerialized(
+      data.branches || [],
+      session.events,
+      session.activeBranchId
+    );
     session.breakpoints = [...(data.breakpoints || [])];
     session.mocks = [...(data.mocks || [])];
     session.chaosRules = [...(data.chaosRules || [])];
+    session.policyReceipts = [...(data.policyReceipts || [])];
     session.mcpProtocolVersion = data.mcpProtocolVersion;
     session.mcpSessionId = data.mcpSessionId;
+    session.revision++;
     session.recalculateTotals();
     if (typeof data.totalTokens === 'number' && session.totalTokens === 0) {
       session.totalTokens = data.totalTokens;

@@ -5,7 +5,89 @@
  */
 
 import { createHash } from 'node:crypto';
-import { WireEvent } from '../types.js';
+import { GoalDriftReport, WireEvent } from '../types.js';
+
+const STOP_WORDS = new Set([
+  'the', 'a', 'an', 'is', 'are', 'to', 'of', 'and', 'in', 'on', 'for', 'with',
+  'this', 'that', 'it', 'be', 'as', 'at', 'by', 'from', 'or', 'not', 'but',
+  'can', 'will', 'do', 'did', 'have', 'has', 'had', 'was', 'were', 'you', 'me',
+  'my', 'we', 'our', 'please', 'using', 'use'
+]);
+
+function extractTokens(text: string): string[] {
+  const raw = text.toLowerCase().match(/[a-z0-9_]{2,}/g) || [];
+  return raw.filter((tok) => !STOP_WORDS.has(tok));
+}
+
+function buildNgramVector(text: string): { vector: Map<string, number>; topics: string[] } {
+  const unigrams = extractTokens(text);
+  const vector = new Map<string, number>();
+  const topicCounts = new Map<string, number>();
+
+  for (let i = 0; i < unigrams.length; i++) {
+    const u = unigrams[i];
+    vector.set(u, (vector.get(u) || 0) + 1);
+    topicCounts.set(u, (topicCounts.get(u) || 0) + 1);
+    if (i + 1 < unigrams.length) {
+      const bigram = `${u}_${unigrams[i + 1]}`;
+      vector.set(bigram, (vector.get(bigram) || 0) + 1.25);
+    }
+  }
+
+  const topics = Array.from(topicCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([tok]) => tok);
+
+  return { vector, topics };
+}
+
+function cosineSimilarity(a: Map<string, number>, b: Map<string, number>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+
+  for (const val of a.values()) normA += val * val;
+  for (const val of b.values()) normB += val * val;
+
+  const [smaller, larger] = a.size <= b.size ? [a, b] : [b, a];
+  for (const [key, val] of smaller.entries()) {
+    const other = larger.get(key);
+    if (other !== undefined) {
+      dot += val * other;
+    }
+  }
+
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom === 0 ? 0 : Math.min(1, Math.max(0, dot / denom));
+}
+
+function extractEventText(event: WireEvent): string {
+  const parts: string[] = [];
+  if (event.summary) parts.push(event.summary);
+  const p = event.payload;
+  if (typeof p === 'string') {
+    parts.push(p);
+  } else if (p && typeof p === 'object') {
+    if (typeof p.prompt === 'string') parts.push(p.prompt);
+    if (typeof p.text === 'string') parts.push(p.text);
+    if (typeof p.input === 'string') parts.push(p.input);
+    if (typeof p.tool === 'string') parts.push(p.tool);
+    if (typeof p.name === 'string') parts.push(p.name);
+    const args = p.arguments ?? p.args;
+    if (args && typeof args === 'object') {
+      parts.push(JSON.stringify(LoopDetector.canonicalize(args)));
+    }
+    if (Array.isArray(p.messages)) {
+      const last = p.messages[p.messages.length - 1];
+      if (last && typeof last.content === 'string') {
+        parts.push(last.content);
+      }
+    }
+  }
+  return parts.join(' ').trim();
+}
 
 export interface LoopAlert {
   type: 'identical_repeat' | 'cyclical_oscillation' | 'error_thrashing' | 'fuzzy_repeat' | 'parametric_loop';
@@ -32,6 +114,11 @@ export class LoopDetector {
   private maxHistory: number;
   private repeatThreshold: number;
   private consecutiveErrors = 0;
+  private baselineGoalText: string | null = null;
+  private baselineVector: Map<string, number> | null = null;
+  private baselineTopics: string[] = [];
+  private ralphLoopRisk = 0;
+  private recentTrajectoryTexts: string[] = [];
 
   constructor(repeatThreshold = 3, maxHistory = 30) {
     this.repeatThreshold = repeatThreshold;
@@ -140,6 +227,18 @@ export class LoopDetector {
    * Evaluates an incoming tool call event and returns an alert if an infinite loop or cycle is detected
    */
   public evaluate(event: WireEvent): LoopAlert | null {
+    if (event.kind === 'prompt_turn') {
+      const text = extractEventText(event);
+      if (text) {
+        if (this.baselineGoalText === null && (event.source === 'user' || this.recentTrajectoryTexts.length === 0)) {
+          this.setBaselineGoal(text);
+        } else {
+          this.recordTrajectoryText(text, false);
+        }
+      }
+      return null;
+    }
+
     if (event.kind !== 'tool_call') {
       if (event.kind === 'error') {
         this.consecutiveErrors++;
@@ -173,6 +272,7 @@ export class LoopDetector {
     const argsStr = JSON.stringify(canonicalArgs);
     const hash = createHash('sha256').update(`${toolName}:${argsStr}`).digest('hex').slice(0, 12);
     const { kvPairs, paramKeys, numericParams } = LoopDetector.extractFeatures(canonicalArgs);
+    const toolText = extractEventText(event);
 
     this.history.push({ hash, toolName, argsStr, kvPairs, paramKeys, numericParams });
     if (this.history.length > this.maxHistory) {
@@ -190,6 +290,7 @@ export class LoopDetector {
     }
 
     if (consecutiveCount >= this.repeatThreshold) {
+      this.recordTrajectoryText(toolText, true);
       return {
         type: 'identical_repeat',
         toolName,
@@ -344,7 +445,140 @@ export class LoopDetector {
       }
     }
 
+    this.recordTrajectoryText(toolText, false);
     return null;
+  }
+
+  public setBaselineGoal(prompt: string): void {
+    this.baselineGoalText = prompt;
+    const { vector, topics } = buildNgramVector(prompt);
+    this.baselineVector = vector;
+    this.baselineTopics = topics;
+  }
+
+  private recordTrajectoryText(text: string, hasLoopAlert: boolean): void {
+    if (!text) return;
+    this.recentTrajectoryTexts.push(text);
+    if (this.recentTrajectoryTexts.length > 6) {
+      this.recentTrajectoryTexts.shift();
+    }
+    if (this.baselineVector) {
+      const { vector } = buildNgramVector(text);
+      const sim = cosineSimilarity(this.baselineVector, vector);
+      const driftDelta = (1 - sim) * 0.25 + (hasLoopAlert ? 0.3 : 0);
+      this.ralphLoopRisk = Math.min(1, Number((this.ralphLoopRisk * 0.75 + driftDelta).toFixed(4)));
+    }
+  }
+
+  /**
+   * Evaluates Semantic Goal-Drift & "Ralph Loop" trajectory risk using token/bigram
+   * cosine similarity against the initial user prompt + a decaying risk accumulator.
+   */
+  public evaluateGoalDrift(events?: WireEvent[]): GoalDriftReport {
+    if (events && events.length > 0) {
+      let baselineEvent: WireEvent | undefined = events.find(
+        (e) => e.kind === 'prompt_turn' && e.source === 'user'
+      );
+      if (!baselineEvent) {
+        baselineEvent = events.find((e) => e.kind === 'prompt_turn');
+      }
+      if (!baselineEvent) {
+        return {
+          score: 0,
+          drifted: false,
+          baselineTopics: [],
+          currentTopics: [],
+          turnSimilarity: 1,
+          ralphLoopRisk: 0
+        };
+      }
+
+      const baseText = extractEventText(baselineEvent);
+      const base = buildNgramVector(baseText);
+      const baselineIdx = events.indexOf(baselineEvent);
+      const trajectoryTexts: string[] = [];
+      let risk = 0;
+
+      for (let i = baselineIdx + 1; i < events.length; i++) {
+        const ev = events[i];
+        if (ev.kind !== 'prompt_turn' && ev.kind !== 'tool_call') continue;
+        const text = extractEventText(ev);
+        if (!text) continue;
+        trajectoryTexts.push(text);
+        if (trajectoryTexts.length > 6) trajectoryTexts.shift();
+
+        const curr = buildNgramVector(text);
+        const sim = cosineSimilarity(base.vector, curr.vector);
+        const loopBoost = ev.loopAlert ? 0.3 : 0;
+        risk = Math.min(1, risk * 0.75 + (1 - sim) * 0.25 + loopBoost);
+      }
+
+      if (trajectoryTexts.length === 0) {
+        return {
+          score: 0,
+          drifted: false,
+          baselineTopics: base.topics,
+          currentTopics: base.topics,
+          turnSimilarity: 1,
+          ralphLoopRisk: 0
+        };
+      }
+
+      const combinedCurrent = buildNgramVector(trajectoryTexts.join(' '));
+      const turnSimilarity = Number(cosineSimilarity(base.vector, combinedCurrent.vector).toFixed(4));
+      const ralphLoopRisk = Number(risk.toFixed(4));
+      const score = Number(Math.min(1, Math.max(0, 0.55 * (1 - turnSimilarity) + 0.45 * ralphLoopRisk)).toFixed(4));
+      const drifted = score >= 0.65;
+
+      return {
+        score,
+        drifted,
+        baselineTopics: base.topics,
+        currentTopics: combinedCurrent.topics,
+        turnSimilarity,
+        ralphLoopRisk,
+        ...(drifted
+          ? {
+              reason: `Goal drift detected (score=${score}, similarity=${turnSimilarity}, ralphRisk=${ralphLoopRisk})`
+            }
+          : {})
+      };
+    }
+
+    if (!this.baselineVector || this.recentTrajectoryTexts.length === 0) {
+      return {
+        score: 0,
+        drifted: false,
+        baselineTopics: [...this.baselineTopics],
+        currentTopics: [...this.baselineTopics],
+        turnSimilarity: 1,
+        ralphLoopRisk: Number(this.ralphLoopRisk.toFixed(4))
+      };
+    }
+
+    const combinedCurrent = buildNgramVector(this.recentTrajectoryTexts.join(' '));
+    const turnSimilarity = Number(
+      cosineSimilarity(this.baselineVector, combinedCurrent.vector).toFixed(4)
+    );
+    const ralphLoopRisk = Number(this.ralphLoopRisk.toFixed(4));
+    const score = Number(
+      Math.min(1, Math.max(0, 0.55 * (1 - turnSimilarity) + 0.45 * ralphLoopRisk)).toFixed(4)
+    );
+    const drifted = score >= 0.65;
+
+    return {
+      score,
+      drifted,
+      baselineTopics: [...this.baselineTopics],
+      currentTopics: combinedCurrent.topics,
+      turnSimilarity,
+      ralphLoopRisk,
+      ...(drifted
+        ? {
+            reason: `Goal drift detected (score=${score}, similarity=${turnSimilarity}, ralphRisk=${ralphLoopRisk})`
+          }
+        : {})
+    };
   }
 
   /**
@@ -353,5 +587,10 @@ export class LoopDetector {
   public reset(): void {
     this.history = [];
     this.consecutiveErrors = 0;
+    this.baselineGoalText = null;
+    this.baselineVector = null;
+    this.baselineTopics = [];
+    this.ralphLoopRisk = 0;
+    this.recentTrajectoryTexts = [];
   }
 }

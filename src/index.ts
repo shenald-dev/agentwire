@@ -18,6 +18,8 @@ export * from './core/tool-pin-store.js';
 export * from './core/kv-cache-analyzer.js';
 export * from './core/causal-dag.js';
 export * from './core/replay-engine.js';
+export * from './core/flight-recorder.js';
+export * from './core/policy-firewall.js';
 export * from './generators/reproduction-generator.js';
 export * from './proxy/mcp-proxy.js';
 export * from './proxy/http-proxy.js';

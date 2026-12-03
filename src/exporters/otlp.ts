@@ -13,6 +13,7 @@ import { extractUsageMetrics } from '../utils/tokens.js';
 export interface OtlpExportOptions {
   redact?: boolean;
   serviceName?: string;
+  includeContent?: boolean;
 }
 
 export interface OtlpPushOptions extends OtlpExportOptions {
@@ -128,6 +129,12 @@ function inferGenAiSystem(ev: WireEvent, model: string | undefined, usageProvide
 }
 
 function inferOperationName(ev: WireEvent): string {
+  if (ev.mcpMethod && (ev.mcpMethod.startsWith('resources/') || ev.mcpMethod === 'retrieval')) {
+    return 'retrieval';
+  }
+  if (ev.metadata?.operation === 'retrieval') {
+    return 'retrieval';
+  }
   switch (ev.kind) {
     case 'tool_call':
     case 'tool_result':
@@ -186,6 +193,7 @@ export function exportToOtlpJson(
   options: OtlpExportOptions = {}
 ): Record<string, unknown> {
   const redact = Boolean(options.redact);
+  const includeContent = Boolean(options.includeContent);
   let serialized: SerializedSession;
 
   if (isWireSession(session)) {
@@ -245,9 +253,16 @@ export function exportToOtlpJson(
     const system = inferGenAiSystem(ev, model, usage?.provider);
     const operationName = inferOperationName(ev);
 
+    const conversationId =
+      typeof ev.metadata?.conversationId === 'string' && ev.metadata.conversationId.length > 0
+        ? ev.metadata.conversationId
+        : serialized.sessionId;
+
     const attributes: OtlpAttribute[] = [
       strAttr('gen_ai.system', system),
+      strAttr('gen_ai.provider.name', system),
       strAttr('gen_ai.operation.name', operationName),
+      strAttr('gen_ai.conversation.id', conversationId),
       strAttr('agentwire.event.id', ev.id || `ev_${idx}`),
       strAttr('agentwire.event.kind', ev.kind),
       intAttr('agentwire.step_index', ev.stepIndex),
@@ -260,6 +275,7 @@ export function exportToOtlpJson(
     }
     if (toolName) {
       attributes.push(strAttr('gen_ai.tool.name', toolName));
+      attributes.push(strAttr('mcp.tool.name', toolName));
     }
 
     const inputTokens =
@@ -317,6 +333,33 @@ export function exportToOtlpJson(
     }
     if (ev.toolPinAlerts && ev.toolPinAlerts.length > 0) {
       attributes.push(intAttr('agentwire.tool_pin.alert_count', ev.toolPinAlerts.length));
+    }
+
+    const policyEffect = ev.policyDecision?.effect ?? ev.policyReceipt?.effect;
+    const policyReceiptId = ev.policyReceipt?.receiptId ?? ev.policyDecision?.receipt?.receiptId;
+    const policyRuleId = ev.policyDecision?.ruleId ?? ev.policyReceipt?.ruleId;
+    if (policyEffect) {
+      attributes.push(strAttr('agentwire.policy.effect', policyEffect));
+    }
+    if (policyReceiptId) {
+      attributes.push(strAttr('agentwire.policy.receipt_id', policyReceiptId));
+    }
+    if (policyRuleId) {
+      attributes.push(strAttr('agentwire.policy.rule_id', policyRuleId));
+    }
+
+    if (ev.payload !== undefined) {
+      const payloadJson = JSON.stringify(ev.payload) ?? '';
+      if (includeContent) {
+        if (ev.kind === 'prompt_turn') {
+          attributes.push(strAttr('gen_ai.output.messages', payloadJson));
+        } else {
+          attributes.push(strAttr('agentwire.event.payload', payloadJson));
+        }
+      } else if (payloadJson.length > 0) {
+        const payloadHash = createHash('sha256').update(payloadJson).digest('hex');
+        attributes.push(strAttr('agentwire.payload.sha256', payloadHash));
+      }
     }
 
     const spanEvents: Array<Record<string, unknown>> = [];
@@ -387,7 +430,7 @@ export function exportToOtlpJson(
 
   const resourceAttributes: OtlpAttribute[] = [
     strAttr('service.name', serviceName),
-    strAttr('service.version', '1.0.0'),
+    strAttr('service.version', '2.0.0'),
     strAttr('agentwire.session.id', serialized.sessionId)
   ];
   if (serialized.agentName) {
@@ -410,7 +453,7 @@ export function exportToOtlpJson(
           {
             scope: {
               name: '@shenald/agentwire',
-              version: '1.0.0'
+              version: '2.0.0'
             },
             spans
           }

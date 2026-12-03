@@ -36,6 +36,8 @@ import { exportToMarkdown } from './exporters/markdown.js';
 import { exportToHar } from './exporters/har.js';
 import { exportToOtlpJson, pushOtlpTraces } from './exporters/otlp.js';
 import { SecretScrubber } from './core/security.js';
+import { PolicyFirewall, PolicyRulepackName } from './core/policy-firewall.js';
+import { validateSafeWalPath } from './core/flight-recorder.js';
 import { SerializedSession, ToolPinAlert } from './types.js';
 
 function loadMockFile(mockFile: string | undefined, mockEngine: MockEngine, session: WireSession): void {
@@ -99,6 +101,7 @@ async function finalizeSessionOutputs(
   session: WireSession,
   options: { export?: string; otlpEndpoint?: string }
 ): Promise<void> {
+  await session.flushWal();
   if (options.export) {
     fs.writeFileSync(options.export, JSON.stringify(session.exportJson(), null, 2), 'utf-8');
     console.log(pc.green(`\nSession saved to ${options.export}`));
@@ -113,6 +116,36 @@ async function finalizeSessionOutputs(
   }
 }
 
+function createPolicyFirewall(policyArg?: string): {
+  policyFirewall?: PolicyFirewall;
+  strictPolicy: boolean;
+} {
+  if (!policyArg) {
+    return { policyFirewall: undefined, strictPolicy: false };
+  }
+  const normalized = policyArg.trim();
+  if (normalized === 'strict-zero-trust' || normalized === 'mcp-standard') {
+    const policyFirewall = new PolicyFirewall({
+      rulepack: normalized as PolicyRulepackName
+    });
+    return {
+      policyFirewall,
+      strictPolicy: normalized === 'strict-zero-trust'
+    };
+  }
+  const policyFirewall = new PolicyFirewall();
+  policyFirewall.loadRulesFromFile(normalized);
+  return {
+    policyFirewall,
+    strictPolicy: policyFirewall.getDefaultEffect() === 'deny'
+  };
+}
+
+function resolveWalPath(walArg?: string): string | undefined {
+  if (!walArg) return undefined;
+  return validateSafeWalPath(walArg);
+}
+
 function readSessionFileOrExit(filePath: string): SerializedSession {
   const resolved = path.resolve(filePath);
   if (!fs.existsSync(resolved)) {
@@ -123,7 +156,7 @@ function readSessionFileOrExit(filePath: string): SerializedSession {
 }
 
 export async function runCli(argv = process.argv): Promise<void> {
-  let cliVersion = '1.0.0';
+  let cliVersion = '2.0.0';
   try {
     const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../package.json');
     if (fs.existsSync(pkgPath)) {
@@ -159,14 +192,22 @@ export async function runCli(argv = process.argv): Promise<void> {
     .option('--chaos-rate <rate>', 'Simulated failure rate (0.0 to 1.0)')
     .option('--pin-file <path>', 'JSON file to persist and verify MCP tool/prompt SHA-256 pins')
     .option('--strict-pins', 'Block/quarantine tool calls when rug-pull or poisoning alerts trigger')
+    .option('--policy <file|preset>', 'Policy firewall preset (strict-zero-trust, mcp-standard) or JSON/YAML rule file')
+    .option('--record-wal <path>', 'Append-only JSONL Write-Ahead Log (WAL) path for FlightRecorder')
     .option('--otlp-endpoint <url>', 'Push OTLP/JSON traces to an OpenTelemetry HTTP endpoint on exit')
     .action(async (commandArgs: string[], options) => {
       const port = parseInt(options.port, 10);
       const strictPins = Boolean(options.strictPins);
+      const { policyFirewall, strictPolicy } = createPolicyFirewall(options.policy);
+      const walPath = resolveWalPath(options.recordWal);
       const session = new WireSession(`MCP: ${commandArgs.join(' ')}`, undefined, {
         pinFile: options.pinFile,
-        strictPins
+        strictPins,
+        walPath
       });
+      if (policyFirewall) {
+        session.setPolicyEvaluator((ctx) => policyFirewall.evaluate(ctx));
+      }
       session.modelKey = options.model;
 
       const breakpointEngine = new BreakpointEngine([
@@ -209,6 +250,7 @@ export async function runCli(argv = process.argv): Promise<void> {
           breakpointEngine,
           mockEngine,
           chaosEngine,
+          policyFirewall,
           port,
           host: options.host,
           authToken: options.authToken
@@ -229,6 +271,8 @@ export async function runCli(argv = process.argv): Promise<void> {
         breakpointEngine,
         mockEngine,
         chaosEngine,
+        policyFirewall,
+        strictPolicy,
         command: cmd,
         args,
         stepMode: Boolean(options.step),
@@ -278,6 +322,8 @@ export async function runCli(argv = process.argv): Promise<void> {
     .option('--chaos-rate <rate>', 'Simulated failure rate (0.0 to 1.0)')
     .option('--pin-file <path>', 'JSON file to persist and verify MCP tool/prompt SHA-256 pins')
     .option('--strict-pins', 'Block tool calls when rug-pull or poisoning alerts trigger')
+    .option('--policy <file|preset>', 'Policy firewall preset (strict-zero-trust, mcp-standard) or JSON/YAML rule file')
+    .option('--record-wal <path>', 'Append-only JSONL Write-Ahead Log (WAL) path for FlightRecorder')
     .option('--otlp-endpoint <url>', 'Push OTLP/JSON traces to an OpenTelemetry HTTP endpoint on exit')
     .option('--max-body-bytes <bytes>', 'Maximum HTTP request body size in bytes')
     .option('--upstream-timeout-ms <ms>', 'Upstream HTTP request timeout in milliseconds')
@@ -285,6 +331,8 @@ export async function runCli(argv = process.argv): Promise<void> {
       const listenPort = parseInt(options.port, 10);
       const uiPort = parseInt(options.uiPort, 10);
       const strictPins = Boolean(options.strictPins);
+      const { policyFirewall, strictPolicy } = createPolicyFirewall(options.policy);
+      const walPath = resolveWalPath(options.recordWal);
       const maxBodyBytes = options.maxBodyBytes ? parseInt(options.maxBodyBytes, 10) : undefined;
       const upstreamTimeoutMs = options.upstreamTimeoutMs
         ? parseInt(options.upstreamTimeoutMs, 10)
@@ -292,8 +340,12 @@ export async function runCli(argv = process.argv): Promise<void> {
 
       const session = new WireSession(`HTTP Proxy: ${options.target}`, undefined, {
         pinFile: options.pinFile,
-        strictPins
+        strictPins,
+        walPath
       });
+      if (policyFirewall) {
+        session.setPolicyEvaluator((ctx) => policyFirewall.evaluate(ctx));
+      }
       session.modelKey = options.model;
 
       const breakpointEngine = new BreakpointEngine();
@@ -310,6 +362,7 @@ export async function runCli(argv = process.argv): Promise<void> {
           breakpointEngine,
           mockEngine,
           chaosEngine,
+          policyFirewall,
           port: uiPort,
           host: options.host,
           authToken: options.authToken,
@@ -330,6 +383,8 @@ export async function runCli(argv = process.argv): Promise<void> {
         breakpointEngine,
         mockEngine,
         chaosEngine,
+        policyFirewall,
+        strictPolicy,
         targetUrl: options.target,
         listenPort,
         host: options.host,
@@ -505,19 +560,28 @@ export async function runCli(argv = process.argv): Promise<void> {
     .option('--auth-token <token>', 'Require Bearer / X-Agentwire-Token on mutation API routes')
     .option('--pin-file <path>', 'JSON file to persist and verify MCP tool/prompt SHA-256 pins')
     .option('--strict-pins', 'Enable strict supply-chain pin mode')
+    .option('--policy <file|preset>', 'Policy firewall preset (strict-zero-trust, mcp-standard) or JSON/YAML rule file')
+    .option('--record-wal <path>', 'Append-only JSONL Write-Ahead Log (WAL) path for FlightRecorder')
     .option('--otlp-endpoint <url>', 'Push OTLP/JSON traces to an OpenTelemetry HTTP endpoint on exit')
     .action(async (options) => {
       const port = parseInt(options.port, 10);
+      const { policyFirewall } = createPolicyFirewall(options.policy);
+      const walPath = resolveWalPath(options.recordWal);
       const session = new WireSession('Standalone Dashboard', undefined, {
         pinFile: options.pinFile,
-        strictPins: Boolean(options.strictPins)
+        strictPins: Boolean(options.strictPins),
+        walPath
       });
+      if (policyFirewall) {
+        session.setPolicyEvaluator((ctx) => policyFirewall.evaluate(ctx));
+      }
       const breakpointEngine = new BreakpointEngine();
       const chaosEngine = new ChaosEngine();
       const webServer = new WebServer({
         session,
         breakpointEngine,
         chaosEngine,
+        policyFirewall,
         port,
         host: options.host,
         authToken: options.authToken

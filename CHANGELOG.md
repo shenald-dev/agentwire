@@ -5,6 +5,51 @@ All notable changes to **`agentwire`** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-03
+
+### Added
+- **Zero-Trust Policy Firewall (`PolicyFirewall` & `--policy`)**:
+  - Cedar/OPA-inspired policy rule engine supporting `strict-zero-trust`, `mcp-standard`, and custom JSON/YAML rulepacks with `allow`, `deny`, and `require_approval` decisions.
+  - Built-in `argGuards` for `path_traversal`, `ssrf`, `command_injection`, and `numeric_bounds` enforcement.
+  - `auditAuthContext()` for OAuth 2.1 Bearer, RFC 8707 resource indicators, PKCE S256, and `tasks/*` principal continuity validation.
+  - Tamper-evident HMAC-SHA256 `PolicyReceipt` chains with `verifyReceiptChain()`.
+- **ETDI Ed25519 Tool Signing (`ToolPinStore`)**:
+  - Added `generateSigningKeyPair()`, `signToolDefinition()`, and `verifyToolSignature()` for cryptographic Ed25519 verification of MCP tool definitions.
+- **Flight Recorder CoW Branching & Crash-Safe WAL (`FlightRecorder`, `CowBranchManager`, `--record-wal`)**:
+  - O(1) Copy-on-Write branch tree (`CowBranchManager`) with parent-chain delta storage and `WireSession.exportJson()` integration.
+  - Append-only JSONL Write-Ahead Log (`FlightRecorder`) with `appendEvent()`, `flush()`, `loadFromWal()`, path-traversal and null-byte rejection (`validateSafeWalPath`), secret scrubbing, and per-entry checksums.
+- **Counterfactual Time-Travel Replay (`ReplayEngine.replayCounterfactual`)**:
+  - Fork any recorded step into a CoW branch, inject counterfactual argument/policy overrides, and diff outcomes against the original execution.
+- **Goal Drift & Ralph Loop Detection (`LoopDetector.evaluateGoalDrift`)**:
+  - Evaluates trajectory alignment against a stated goal (`on-topic` vs `drifted`) and scores Ralph loop risk.
+- **v2.0.0 Self-Debugging MCP Tools & WebServer Routes**:
+  - Added 3 MCP tools to `AgentwireMcpServer` (10 total): `agentwire_policy_evaluate`, `agentwire_counterfactual_replay`, and `agentwire_goal_drift`.
+  - Added `WebServer` routes: `GET /api/policy`, `POST /api/policy/evaluate`, `POST /api/branches/:id/counterfactual`, and `GET /api/flight-recorder`.
+- **v2.0.0 Test Suites**:
+  - Added 15 new tests across `tests/v2-flight-recorder.test.js` (4 tests), `tests/v2-policy-firewall.test.js` (5 tests), and `tests/v2-counterfactual-replay.test.js` (6 tests), bringing the suite to 84/84 passing.
+
+### Changed
+- **OpenTelemetry GenAI 2026 Exporter (`OtlpExporter`)**:
+  - Updated `exportToOtlpJson()` to emit GenAI 2026 semantic attributes with secret redaction and `2.0.0` service/instrumentation metadata.
+- **Session-Scoped `HttpProxy` & `McpProxy` Enforcement**:
+  - Enforced `PolicyFirewall` checks on `HttpProxy` and `McpProxy` with session-scoped `rpcMap` tracking and JSON-RPC `-32003` / HTTP `403` blocking.
+- **CLI Version & Flags**:
+  - Bumped package and CLI version to `2.0.0` and added `--policy <file|preset>` and `--record-wal <path>` flags to `mcp`, `proxy`, and `ui` commands.
+
+### Optimized
+- **Copy-on-Write Branching**:
+  - `CowBranchManager` achieves 175,488 ops/s across 10 forks on a 1,000-event session (~34.6x faster than snapshot cloning at 5,072 ops/s).
+- **Incremental KV-Cache Prefix Hashing (`KvCacheAnalyzer`)**:
+  - Added incremental prefix hashing achieving 7,639 ops/s on 20-turn diffs and 6,148 ops/s on 50-turn incremental runs.
+- **Virtualized DevTools UI & Memoized Endpoints (`WebServer`, `public/index.html`)**:
+  - Added memoized `/api/dag` and `/api/eval` caching and virtualized UI rendering for high-volume trajectories.
+
+### Fixed
+- Fixed `LoopDetector.extractEventText()` crashing on circular `payload.arguments` by canonicalizing via `LoopDetector.canonicalize(args)`.
+- Updated `tests/v1-server-cli.test.js` `tools/list` assertion to accommodate the 3 new v2.0.0 MCP tools alongside the 7 v1.0.0 tools.
+
+---
+
 ## [1.0.0] - 2026-12-03
 
 ### Added

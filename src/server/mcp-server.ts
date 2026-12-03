@@ -10,7 +10,10 @@ import * as path from 'node:path';
 import * as readline from 'node:readline';
 import {
   CausalGraph,
+  CounterfactualMutation,
   KvCacheAnalysis,
+  PolicyContext,
+  PolicyRule,
   SerializedSession,
   ToolPinAlert,
   ToolPinRecord,
@@ -22,6 +25,8 @@ import { KvCacheAnalyzer } from '../core/kv-cache-analyzer.js';
 import { ToolPinStore, VerifiablePrompt, VerifiableTool } from '../core/tool-pin-store.js';
 import { TrajectoryEvaluator } from '../core/eval-engine.js';
 import { TrajectoryDiff } from '../core/diff-engine.js';
+import { PolicyFirewall, PolicyRulepackName } from '../core/policy-firewall.js';
+import { ReplayEngine } from '../core/replay-engine.js';
 import { exportToOtlpJson } from '../exporters/otlp.js';
 import { calculateSessionCost } from '../utils/cost.js';
 
@@ -160,6 +165,94 @@ const MCP_TOOLS: McpToolDefinition[] = [
         serviceName: {
           type: 'string',
           description: 'Optional OpenTelemetry resource service.name.'
+        }
+      }
+    }
+  },
+  {
+    name: 'agentwire_policy_evaluate',
+    description:
+      'Evaluate a PolicyContext against PolicyFirewall rules (or a built-in rulepack) and return a tamper-evident PolicyDecision & PolicyReceipt.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          description: 'Action name (e.g. tools/call, resources/read, sampling/createMessage).'
+        },
+        principal: {
+          type: 'string',
+          description: 'Optional principal / agent identity.'
+        },
+        resource: {
+          type: 'string',
+          description: 'Optional target resource URI or identifier.'
+        },
+        toolName: {
+          type: 'string',
+          description: 'Optional MCP tool name.'
+        },
+        args: {
+          type: 'object',
+          description: 'Optional tool arguments object.'
+        },
+        estimatedCostUsd: {
+          type: 'number',
+          description: 'Optional estimated USD cost.'
+        },
+        rulepack: {
+          type: 'string',
+          enum: ['strict-zero-trust', 'mcp-standard'],
+          description: 'Optional built-in rulepack (defaults to mcp-standard).'
+        },
+        rules: {
+          type: 'array',
+          description: 'Optional custom PolicyRule[] array to evaluate against.'
+        }
+      },
+      required: ['action']
+    }
+  },
+  {
+    name: 'agentwire_counterfactual_replay',
+    description:
+      'Fork a Copy-on-Write branch at forkStepIndex, apply a CounterfactualMutation, and return verdict and cost/latency/safety/goalDrift deltas.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionPath: {
+          type: 'string',
+          description: 'Optional path to an .agentwire.json session file.'
+        },
+        forkStepIndex: {
+          type: 'number',
+          description: '0-based step index at which to fork the counterfactual branch.'
+        },
+        mutation: {
+          type: 'object',
+          description: 'CounterfactualMutation (toolResponseOverride, systemPromptOverride, policyRuleOverride, description).'
+        },
+        description: {
+          type: 'string',
+          description: 'Optional branch description.'
+        },
+        switchBackToBaseline: {
+          type: 'boolean',
+          description: 'Switch active branch back to baseline after replay.'
+        }
+      },
+      required: ['forkStepIndex']
+    }
+  },
+  {
+    name: 'agentwire_goal_drift',
+    description: 'Evaluate semantic goal-drift and Ralph-loop risk across a session trajectory.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionPath: {
+          type: 'string',
+          description: 'Optional path to an .agentwire.json session file.'
         }
       }
     }
@@ -327,7 +420,7 @@ export class AgentwireMcpServer {
           },
           serverInfo: {
             name: 'agentwire-mcp',
-            version: '1.0.0'
+            version: '2.0.0'
           }
         }
       };
@@ -667,6 +760,58 @@ export class AgentwireMcpServer {
           redact: Boolean(args.redact),
           serviceName: typeof args.serviceName === 'string' ? args.serviceName : undefined
         });
+      }
+
+      case 'agentwire_policy_evaluate': {
+        const action = typeof args.action === 'string' ? args.action.trim() : '';
+        if (!action) {
+          throw new Error('Missing required parameter: action');
+        }
+        const rulepack: PolicyRulepackName =
+          args.rulepack === 'strict-zero-trust' || args.rulepack === 'mcp-standard'
+            ? args.rulepack
+            : 'mcp-standard';
+        const customRules = Array.isArray(args.rules) ? (args.rules as PolicyRule[]) : undefined;
+        const firewall = customRules
+          ? new PolicyFirewall({ rules: customRules })
+          : new PolicyFirewall({ rulepack });
+
+        const ctx: PolicyContext = {
+          action,
+          principal: typeof args.principal === 'string' ? args.principal : undefined,
+          resource: typeof args.resource === 'string' ? args.resource : undefined,
+          toolName: typeof args.toolName === 'string' ? args.toolName : undefined,
+          args: isPlainObject(args.args) ? args.args : undefined,
+          estimatedCostUsd: typeof args.estimatedCostUsd === 'number' ? args.estimatedCostUsd : undefined,
+          sessionId: typeof args.sessionId === 'string' ? args.sessionId : this.defaultSession?.id,
+          stepIndex: typeof args.stepIndex === 'number' ? args.stepIndex : undefined
+        };
+        return firewall.evaluate(ctx);
+      }
+
+      case 'agentwire_counterfactual_replay': {
+        const { serialized, wireSession } = this.resolveSession(args);
+        const forkStepIndex = Number(args.forkStepIndex);
+        if (!Number.isInteger(forkStepIndex) || forkStepIndex < 0) {
+          throw new Error('Invalid parameter: forkStepIndex must be a non-negative integer');
+        }
+        const mutation: CounterfactualMutation = isPlainObject(args.mutation)
+          ? (args.mutation as CounterfactualMutation)
+          : {};
+        const engine = new ReplayEngine();
+        return engine.replayCounterfactual(wireSession || serialized, {
+          forkStepIndex,
+          mutation,
+          description: typeof args.description === 'string' ? args.description : undefined,
+          switchBackToBaseline:
+            typeof args.switchBackToBaseline === 'boolean' ? args.switchBackToBaseline : true
+        });
+      }
+
+      case 'agentwire_goal_drift': {
+        const { serialized, wireSession } = this.resolveSession(args);
+        const target = wireSession || WireSession.importJson(serialized);
+        return target.getGoalDriftReport();
       }
 
       default:

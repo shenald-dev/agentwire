@@ -3,7 +3,7 @@
  * Detects Tool Poisoning, Rug Pulls, Schema Drift, and unexpected tool additions/removals
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, KeyObject, sign, verify } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { ToolPinAlert, ToolPinRecord } from '../types.js';
@@ -23,6 +23,27 @@ export interface VerifiablePrompt {
   name: string;
   description?: string;
   arguments?: unknown;
+}
+
+export interface Ed25519KeyPairPem {
+  publicKey: string;
+  privateKey: string;
+}
+
+export interface SignedToolDefinition {
+  tool: VerifiableTool;
+  sha256: string;
+  signature: string;
+  algorithm: 'Ed25519';
+  keyId?: string;
+  signedAt: number;
+}
+
+export interface ToolSignatureVerificationResult {
+  valid: boolean;
+  sha256: string;
+  reason?: string;
+  keyId?: string;
 }
 
 interface StoredPinEntry extends ToolPinRecord {
@@ -475,4 +496,138 @@ export class ToolPinStore {
     }
     return map;
   }
+
+  /**
+   * Generates an Ed25519 key pair in PEM format for ETDI-style tool signing.
+   */
+  public static generateSigningKeyPair(): Ed25519KeyPairPem {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519', {
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+    });
+    return { publicKey, privateKey };
+  }
+
+  /**
+   * Computes the canonical SHA-256 digest used for both pinning and ETDI Ed25519 signing.
+   */
+  public static computeToolDigest(tool: VerifiableTool): string {
+    const canonicalSchema = ToolPinStore.canonicalize(tool.inputSchema ?? {});
+    return ToolPinStore.canonicalHash({
+      name: tool.name,
+      description: tool.description ?? '',
+      schema: canonicalSchema
+    });
+  }
+
+  /**
+   * Signs a tool definition using an Ed25519 private key (ETDI-style cryptographic identity).
+   */
+  public static signToolDefinition(
+    tool: VerifiableTool,
+    privateKey: string | Buffer | KeyObject,
+    options?: { keyId?: string; signedAt?: number }
+  ): SignedToolDefinition {
+    const sha256 = ToolPinStore.computeToolDigest(tool);
+    const sigBytes = sign(null, Buffer.from(sha256, 'utf-8'), privateKey);
+    return {
+      tool: {
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema
+      },
+      sha256,
+      signature: sigBytes.toString('base64'),
+      algorithm: 'Ed25519',
+      ...(options?.keyId ? { keyId: options.keyId } : {}),
+      signedAt: options?.signedAt ?? Date.now()
+    };
+  }
+
+  /**
+   * Verifies an Ed25519 signature over a tool definition against a trusted public key.
+   */
+  public static verifyToolSignature(
+    tool: VerifiableTool,
+    signature: string,
+    publicKey: string | Buffer | KeyObject
+  ): ToolSignatureVerificationResult {
+    const sha256 = ToolPinStore.computeToolDigest(tool);
+    if (!signature || typeof signature !== 'string') {
+      return { valid: false, sha256, reason: 'Missing Ed25519 signature' };
+    }
+    try {
+      const sigBuf = Buffer.from(signature, 'base64');
+      if (sigBuf.length === 0) {
+        return { valid: false, sha256, reason: 'Empty or invalid base64 signature' };
+      }
+      const ok = verify(null, Buffer.from(sha256, 'utf-8'), publicKey, sigBuf);
+      return ok
+        ? { valid: true, sha256 }
+        : { valid: false, sha256, reason: 'Ed25519 signature verification failed' };
+    } catch (err) {
+      return {
+        valid: false,
+        sha256,
+        reason: err instanceof Error ? err.message : 'Ed25519 signature verification error'
+      };
+    }
+  }
+
+  /**
+   * Verifies a SignedToolDefinition envelope and optionally records/checks it against the pin store.
+   */
+  public verifySignedTool(
+    signed: SignedToolDefinition,
+    publicKey: string | Buffer | KeyObject,
+    sourceServer?: string
+  ): ToolSignatureVerificationResult {
+    const result = ToolPinStore.verifyToolSignature(signed.tool, signed.signature, publicKey);
+    if (!result.valid) {
+      this.alerts.push({
+        toolName: signed.tool.name,
+        alertType: 'rug_pull',
+        severity: 'critical',
+        previousHash: signed.sha256,
+        currentHash: result.sha256,
+        diffSummary: `ETDI Ed25519 signature verification failed for tool '${signed.tool.name}': ${result.reason}`
+      });
+      if (this.alerts.length > ToolPinStore.MAX_ALERTS) {
+        this.alerts.splice(0, this.alerts.length - ToolPinStore.MAX_ALERTS);
+      }
+      return { ...result, keyId: signed.keyId };
+    }
+
+    if (signed.sha256 !== result.sha256) {
+      return {
+        valid: false,
+        sha256: result.sha256,
+        keyId: signed.keyId,
+        reason: 'Envelope sha256 does not match computed tool digest'
+      };
+    }
+
+    this.verifyToolsList([signed.tool], sourceServer);
+    return { valid: true, sha256: result.sha256, keyId: signed.keyId };
+  }
+}
+
+export function generateSigningKeyPair(): Ed25519KeyPairPem {
+  return ToolPinStore.generateSigningKeyPair();
+}
+
+export function signToolDefinition(
+  tool: VerifiableTool,
+  privateKey: string | Buffer | KeyObject,
+  options?: { keyId?: string; signedAt?: number }
+): SignedToolDefinition {
+  return ToolPinStore.signToolDefinition(tool, privateKey, options);
+}
+
+export function verifyToolSignature(
+  tool: VerifiableTool,
+  signature: string,
+  publicKey: string | Buffer | KeyObject
+): ToolSignatureVerificationResult {
+  return ToolPinStore.verifyToolSignature(tool, signature, publicKey);
 }
