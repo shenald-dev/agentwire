@@ -3,6 +3,8 @@
  * Intercepts tool calls and returns virtual responses without executing actual tools
  */
 
+import { SafeRegexCache, SecurityAuditor } from './security.js';
+
 export interface MockRule {
   id: string;
   enabled: boolean;
@@ -14,6 +16,7 @@ export interface MockRule {
 
 export class MockEngine {
   private mocks: Map<string, MockRule> = new Map();
+  private regexCache = new SafeRegexCache(256, 512);
 
   constructor(initialMocks: MockRule[] = []) {
     for (const m of initialMocks) {
@@ -37,18 +40,13 @@ export class MockEngine {
    * Checks if a tool call has a matching mock response
    */
   public match(toolName: string, args: any): MockRule | null {
-    const argsStr = JSON.stringify(args || {});
+    const argsStr = SecurityAuditor.safeStringify(args || {});
     for (const mock of this.mocks.values()) {
       if (!mock.enabled) continue;
       if (mock.toolName.toLowerCase() !== toolName.toLowerCase()) continue;
 
-      if (mock.argPattern) {
-        try {
-          const regex = new RegExp(mock.argPattern, 'i');
-          if (!regex.test(argsStr)) continue;
-        } catch {
-          continue;
-        }
+      if (mock.argPattern && !this.regexCache.test(mock.argPattern, argsStr, 'i')) {
+        continue;
       }
 
       return mock;

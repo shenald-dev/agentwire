@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>agentwire — DevTools for AI Agents & MCP</title>
+  <title>agentwire — DevTools for AI Agents &amp; MCP</title>
   <style>
     :root {
       --bg-dark: #0a0d14;
@@ -40,12 +40,13 @@
     header {
       background: var(--bg-surface);
       border-bottom: 1px solid var(--border);
-      padding: 8px 16px;
+      padding: 8px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 52px;
-      gap: 12px;
+      min-height: 52px;
+      gap: 10px;
+      flex-wrap: wrap;
     }
 
     .brand {
@@ -53,7 +54,7 @@
       align-items: center;
       gap: 8px;
       font-weight: 700;
-      font-size: 1.15rem;
+      font-size: 1.1rem;
       letter-spacing: -0.5px;
       white-space: nowrap;
     }
@@ -61,7 +62,7 @@
     .brand-badge {
       background: linear-gradient(135deg, var(--accent-cyan), var(--accent-purple));
       color: #000;
-      font-size: 0.68rem;
+      font-size: 0.65rem;
       font-weight: 800;
       padding: 2px 6px;
       border-radius: 4px;
@@ -71,8 +72,8 @@
     .stats {
       display: flex;
       align-items: center;
-      gap: 10px;
-      font-size: 0.82rem;
+      gap: 8px;
+      font-size: 0.78rem;
       flex-wrap: wrap;
     }
 
@@ -81,9 +82,10 @@
       border: 1px solid var(--border);
       padding: 3px 8px;
       border-radius: 16px;
-      display: flex;
+      display: inline-flex;
       align-items: center;
       gap: 5px;
+      white-space: nowrap;
     }
 
     .stat-value {
@@ -95,14 +97,15 @@
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
+      flex-wrap: wrap;
     }
 
     /* Main Grid */
     main {
       flex: 1;
       display: grid;
-      grid-template-columns: 420px 1fr 340px;
+      grid-template-columns: 420px 1fr 350px;
       overflow: hidden;
     }
 
@@ -156,6 +159,7 @@
       display: flex;
       gap: 5px;
       overflow-x: auto;
+      padding-bottom: 2px;
     }
 
     .chip {
@@ -167,6 +171,7 @@
       cursor: pointer;
       color: var(--text-muted);
       white-space: nowrap;
+      user-select: none;
     }
 
     .chip.active {
@@ -191,13 +196,17 @@
       border-radius: 6px;
       padding: 8px 10px;
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
       position: relative;
     }
 
     .event-card:hover {
       background: var(--bg-hover);
       border-color: #3b4668;
+    }
+
+    .event-card.on-critical-path {
+      border-left: 3px solid var(--accent-purple);
     }
 
     .event-card.active {
@@ -219,9 +228,19 @@
     .event-meta {
       display: flex;
       justify-content: space-between;
+      align-items: center;
+      gap: 6px;
       font-size: 0.72rem;
       color: var(--text-muted);
       margin-bottom: 4px;
+    }
+
+    .event-badges {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+      min-width: 0;
     }
 
     .event-kind {
@@ -229,7 +248,9 @@
       font-weight: 700;
       padding: 1px 5px;
       border-radius: 3px;
-      font-size: 0.68rem;
+      font-size: 0.67rem;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--text);
     }
 
     .kind-tool_call { background: rgba(0, 240, 255, 0.15); color: var(--accent-cyan); }
@@ -238,49 +259,39 @@
     .kind-error { background: rgba(239, 68, 68, 0.15); color: var(--accent-red); }
     .kind-breakpoint_hit { background: rgba(250, 204, 21, 0.15); color: var(--accent-yellow); }
     .kind-chaos_fault { background: rgba(249, 115, 22, 0.15); color: var(--accent-orange); }
+    .kind-mcp_initialize { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
+    .kind-tool_list { background: rgba(139, 92, 246, 0.2); color: #c4b5fd; }
+    .kind-tool_poisoning { background: rgba(255, 0, 127, 0.22); color: var(--accent-pink); }
+    .kind-rug_pull { background: rgba(239, 68, 68, 0.25); color: #fca5a5; }
+    .kind-elicitation_request { background: rgba(250, 204, 21, 0.18); color: var(--accent-yellow); }
+    .kind-sampling_request { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
+    .kind-task_update { background: rgba(0, 240, 255, 0.14); color: #67e8f9; }
+    .kind-kv_cache_break { background: rgba(249, 115, 22, 0.22); color: #fdba74; }
+    .kind-replay_result { background: rgba(0, 255, 136, 0.16); color: #86efac; }
 
-    .tag-security {
-      background: rgba(239, 68, 68, 0.2);
-      color: var(--accent-red);
-      font-size: 0.68rem;
+    .badge-tag {
+      font-size: 0.65rem;
       font-weight: 700;
       padding: 1px 4px;
       border-radius: 3px;
-      margin-left: 4px;
+      letter-spacing: 0.02em;
     }
 
-    .tag-injection {
-      background: rgba(255, 0, 127, 0.2);
-      color: var(--accent-pink);
-      font-size: 0.68rem;
-      font-weight: 700;
-      padding: 1px 4px;
-      border-radius: 3px;
-      margin-left: 4px;
-    }
-
-    .tag-loop {
-      background: rgba(250, 204, 21, 0.2);
-      color: var(--accent-yellow);
-      font-size: 0.68rem;
-      font-weight: 700;
-      padding: 1px 4px;
-      border-radius: 3px;
-      margin-left: 4px;
-    }
-
-    .tag-chaos {
-      background: rgba(249, 115, 22, 0.2);
-      color: var(--accent-orange);
-      font-size: 0.68rem;
-      font-weight: 700;
-      padding: 1px 4px;
-      border-radius: 3px;
-      margin-left: 4px;
-    }
+    .tag-security { background: rgba(239, 68, 68, 0.2); color: var(--accent-red); }
+    .tag-injection { background: rgba(255, 0, 127, 0.22); color: var(--accent-pink); }
+    .tag-loop { background: rgba(250, 204, 21, 0.2); color: var(--accent-yellow); }
+    .tag-chaos { background: rgba(249, 115, 22, 0.2); color: var(--accent-orange); }
+    .tag-rug-pull { background: rgba(239, 68, 68, 0.28); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .tag-poison { background: rgba(255, 0, 127, 0.26); color: #f9a8d4; border: 1px solid rgba(255, 0, 127, 0.4); }
+    .tag-drift { background: rgba(249, 115, 22, 0.22); color: #fdba74; }
+    .tag-pin { background: rgba(250, 204, 21, 0.16); color: var(--accent-yellow); }
+    .tag-kv-break { background: rgba(249, 115, 22, 0.22); color: #fdba74; }
+    .tag-kv-hit { background: rgba(0, 255, 136, 0.15); color: var(--accent-green); }
+    .tag-crit { background: rgba(139, 92, 246, 0.24); color: #ddd6fe; }
+    .tag-root-cause { background: rgba(239, 68, 68, 0.24); color: #fecaca; }
 
     .event-title {
-      font-size: 0.85rem;
+      font-size: 0.84rem;
       font-weight: 600;
       white-space: nowrap;
       overflow: hidden;
@@ -340,6 +351,28 @@
       padding: 10px;
       margin-bottom: 12px;
       font-size: 0.82rem;
+      line-height: 1.45;
+    }
+
+    .inspector-section {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      margin-bottom: 14px;
+    }
+
+    .kv-meter-track {
+      height: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 4px;
+      overflow: hidden;
+      margin: 8px 0;
+    }
+
+    .kv-meter-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent-green), var(--accent-cyan));
     }
 
     .action-row {
@@ -349,16 +382,16 @@
     }
 
     .btn {
-      padding: 6px 14px;
+      padding: 5px 11px;
       border-radius: 5px;
       font-weight: 600;
-      font-size: 0.82rem;
+      font-size: 0.78rem;
       border: none;
       cursor: pointer;
-      display: flex;
+      display: inline-flex;
       align-items: center;
       gap: 5px;
-      transition: opacity 0.15s ease;
+      transition: opacity 0.15s ease, border-color 0.15s ease;
     }
 
     .btn:hover { opacity: 0.9; }
@@ -376,9 +409,11 @@
       border-radius: 6px;
       padding: 12px;
       font-family: var(--font-mono);
-      font-size: 0.8rem;
+      font-size: 0.79rem;
       overflow-x: auto;
       color: #94a3b8;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
 
     textarea.code-edit {
@@ -407,7 +442,7 @@
     }
 
     .section-title {
-      font-size: 0.78rem;
+      font-size: 0.76rem;
       text-transform: uppercase;
       font-weight: 700;
       color: var(--text-muted);
@@ -415,17 +450,87 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 6px;
     }
 
-    .bp-item {
+    .bp-item, .branch-item, .pin-item, .dag-root-item {
       background: var(--bg-card);
       border: 1px solid var(--border);
       border-radius: 6px;
       padding: 8px 10px;
+      margin-bottom: 6px;
+    }
+
+    .bp-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 6px;
+      gap: 8px;
+    }
+
+    .branch-item {
+      cursor: pointer;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
+    }
+
+    .branch-item:hover {
+      background: var(--bg-hover);
+      border-color: #3b4668;
+    }
+
+    .branch-item.active {
+      border-color: var(--accent-purple);
+      background: rgba(139, 92, 246, 0.12);
+    }
+
+    .dag-root-item {
+      cursor: pointer;
+      border-left: 3px solid var(--accent-red);
+      transition: background-color 0.12s ease;
+    }
+
+    .dag-root-item:hover {
+      background: var(--bg-hover);
+    }
+
+    .dag-path-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+    }
+
+    .dag-pill {
+      background: rgba(139, 92, 246, 0.16);
+      border: 1px solid rgba(139, 92, 246, 0.4);
+      color: #ddd6fe;
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      cursor: pointer;
+    }
+
+    .dag-pill:hover {
+      background: rgba(139, 92, 246, 0.3);
+    }
+
+    .kv-summary-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 9px 10px;
+      font-size: 0.78rem;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
     }
 
     .bp-pattern {
@@ -483,17 +588,56 @@
       cursor: pointer;
     }
 
-    /* Score Card Modal */
+    /* Score Card Badge & Modal */
     .score-badge {
       padding: 2px 7px;
       border-radius: 12px;
       font-weight: 800;
-      font-size: 0.75rem;
+      font-size: 0.74rem;
     }
     .score-a { background: rgba(0, 255, 136, 0.2); color: var(--accent-green); border: 1px solid var(--accent-green); }
     .score-b { background: rgba(0, 240, 255, 0.2); color: var(--accent-cyan); border: 1px solid var(--accent-cyan); }
     .score-c { background: rgba(250, 204, 21, 0.2); color: var(--accent-yellow); border: 1px solid var(--accent-yellow); }
     .score-f { background: rgba(239, 68, 68, 0.2); color: var(--accent-red); border: 1px solid var(--accent-red); }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 8, 15, 0.75);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 16px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      width: min(520px, 100%);
+      padding: 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+
+    .toast-banner {
+      position: fixed;
+      bottom: 56px;
+      right: 18px;
+      background: var(--bg-card);
+      border: 1px solid var(--accent-cyan);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      z-index: 1100;
+      display: none;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    }
   </style>
 </head>
 <body>
@@ -502,13 +646,21 @@
   <header>
     <div class="brand">
       <span>⚡ agentwire</span>
-      <span class="brand-badge">DevTools</span>
+      <span class="brand-badge">DevTools v1.0</span>
     </div>
 
     <div class="stats">
       <div class="stat-pill">
         <span>Session:</span>
         <span class="stat-value" id="session-id">Loading...</span>
+      </div>
+      <div class="stat-pill" id="model-pill" title="Active model pricing &amp; context window">
+        <span>Model:</span>
+        <span class="stat-value" id="model-name">Default (128k)</span>
+      </div>
+      <div class="stat-pill" id="mcp-meta-pill" style="display: none;">
+        <span>MCP:</span>
+        <span class="stat-value" id="mcp-version-label">-</span>
       </div>
       <div class="stat-pill">
         <span>Events:</span>
@@ -523,17 +675,18 @@
         <span class="stat-value" id="est-cost">$0.00</span>
       </div>
       <div class="stat-pill">
-        <span>Context Exhaustion:</span>
+        <span>Context:</span>
         <span class="stat-value" id="context-gauge">0%</span>
       </div>
-      <div class="stat-pill" id="score-pill" style="cursor: pointer;" onclick="showEvaluationModal()">
+      <div class="stat-pill" id="score-pill" style="cursor: pointer;" onclick="showEvaluationModal()" title="View trajectory evaluation scorecard">
         <span>SLA Quality:</span>
-        <span id="score-badge" class="score-badge score-a">95 A+</span>
+        <span id="score-badge" class="score-badge score-a">--</span>
       </div>
     </div>
 
     <div class="header-actions">
       <button class="btn btn-ghost" onclick="toggleRedaction()" id="btn-redact" title="Mask API keys and credentials">🛡️ Redact: OFF</button>
+      <button class="btn btn-ghost" onclick="exportData('otlp')" title="Download OpenTelemetry GenAI OTLP/JSON traces">📡 OTLP</button>
       <button class="btn btn-ghost" onclick="exportData('test')" title="Download standalone reproduction test script">🧪 Export Test</button>
       <button class="btn btn-ghost" onclick="exportData('markdown')" title="Export diagnostic report">📄 Markdown</button>
       <button class="btn btn-ghost" onclick="exportData('har')" title="Export HAR 1.2 archive">📦 HAR</button>
@@ -551,40 +704,87 @@
       </div>
 
       <div class="filter-bar">
-        <input type="text" class="search-input" id="search-filter" placeholder="Search events (tool, args, regex)..." oninput="applyFilters()">
+        <input type="text" class="search-input" id="search-filter" placeholder="Search events (tool, args, text)..." oninput="scheduleFilterApply()">
         <div class="filter-chips">
           <span class="chip active" data-filter="all" onclick="setKindFilter('all')">All</span>
           <span class="chip" data-filter="tool_call" onclick="setKindFilter('tool_call')">Tools</span>
           <span class="chip" data-filter="tool_result" onclick="setKindFilter('tool_result')">Results</span>
           <span class="chip" data-filter="error" onclick="setKindFilter('error')">Errors</span>
+          <span class="chip" data-filter="alerts" onclick="setKindFilter('alerts')">Alerts</span>
+          <span class="chip" data-filter="kv_cache" onclick="setKindFilter('kv_cache')">KV-Cache</span>
+          <span class="chip" data-filter="mcp" onclick="setKindFilter('mcp')">MCP</span>
           <span class="chip" data-filter="breakpoint_hit" onclick="setKindFilter('breakpoint_hit')">Pauses</span>
           <span class="chip" data-filter="chaos_fault" onclick="setKindFilter('chaos_fault')">Chaos</span>
         </div>
       </div>
 
       <div class="events-list" id="events-list">
-        <!-- Events populated via JS -->
+        <!-- Events populated incrementally via JS -->
       </div>
     </div>
 
     <!-- Column 2: Inspector -->
     <div class="inspector-col">
       <div class="col-header">
-        <span>Inspection & State</span>
+        <span>Inspection &amp; State</span>
         <span id="selected-step">No selection</span>
       </div>
 
       <div class="inspector-content" id="inspector-content">
-        <p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Select an event on the left to inspect payload, tokens, and trace.</p>
+        <p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Select an event on the left to inspect payload, tokens, KV-cache, supply-chain pins, and causal DAG trace.</p>
       </div>
     </div>
 
-    <!-- Column 3: Breakpoints, Chaos & Mocks -->
+    <!-- Column 3: Analytics, Branches, Breakpoints & Chaos -->
     <div class="sidebar-col">
+      <!-- Causal DAG Critical Path -->
+      <div>
+        <div class="section-title">
+          <span>🕸️ Causal DAG &amp; Critical Path</span>
+          <button class="btn btn-ghost" style="padding: 2px 6px; font-size: 0.68rem;" onclick="loadDag()">↻</button>
+        </div>
+        <div id="dag-panel">
+          <small style="color: var(--text-muted);">Waiting for causal trace edges...</small>
+        </div>
+      </div>
+
+      <!-- KV-Cache Attribution -->
+      <div>
+        <div class="section-title">
+          <span>⚡ KV-Cache Prefix Health</span>
+          <button class="btn btn-ghost" style="padding: 2px 6px; font-size: 0.68rem;" onclick="loadKvCache()">↻</button>
+        </div>
+        <div id="kv-panel">
+          <small style="color: var(--text-muted);">No prompt-turn prefix telemetry yet.</small>
+        </div>
+      </div>
+
+      <!-- MCP Tool-Pin / Rug-Pull Alerts -->
+      <div>
+        <div class="section-title">
+          <span>📌 Tool-Pin &amp; Rug-Pull Guard</span>
+          <button class="btn btn-ghost" style="padding: 2px 6px; font-size: 0.68rem;" onclick="loadPins()">↻</button>
+        </div>
+        <div id="pins-panel">
+          <small style="color: var(--text-muted);">No MCP tool pins recorded yet.</small>
+        </div>
+      </div>
+
+      <!-- Time Travel Branches -->
+      <div>
+        <div class="section-title">
+          <span>🌿 Time-Travel Branches</span>
+          <button class="btn btn-ghost" style="padding: 2px 6px; font-size: 0.68rem;" onclick="loadBranches()">↻</button>
+        </div>
+        <div id="branches-list">
+          <small style="color: var(--text-muted);">No branches created yet. Select any past step and click "Branch Here" to fork execution.</small>
+        </div>
+      </div>
+
       <!-- Chaos Studio -->
       <div>
         <div class="section-title">
-          <span>🔥 Chaos & Fault Studio</span>
+          <span>🔥 Chaos &amp; Fault Studio</span>
           <button class="btn btn-ghost" style="padding: 2px 6px; font-size: 0.7rem;" onclick="toggleChaosForm()">+ Rule</button>
         </div>
 
@@ -612,7 +812,7 @@
           </div>
         </div>
 
-        <div id="chaos-list" style="margin-bottom: 10px;">
+        <div id="chaos-list" style="margin-bottom: 4px;">
           <small style="color: var(--text-muted);">No active chaos rules.</small>
         </div>
       </div>
@@ -624,7 +824,6 @@
           <button class="btn btn-ghost" style="padding: 2px 6px; font-size: 0.7rem;" onclick="toggleAddBp()">+ New</button>
         </div>
 
-        <!-- Add BP Form (collapsible) -->
         <div id="add-bp-form" style="display: none; background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 10px;">
           <div class="form-group">
             <span class="form-label">Rule Type:</span>
@@ -633,6 +832,10 @@
               <option value="tool_arg_regex">Argument Regex</option>
               <option value="secret_leak">Secret Leak Guard</option>
               <option value="prompt_injection">Prompt Injection Guard</option>
+              <option value="tool_poisoning">MCP Tool Poisoning Guard</option>
+              <option value="rug_pull">MCP Rug-Pull Guard</option>
+              <option value="elicitation_harvest">Elicitation Harvest Guard</option>
+              <option value="kv_cache_break">KV-Cache Break Guard</option>
               <option value="ssrf_attempt">SSRF / Private IP Guard</option>
               <option value="path_traversal">Path Traversal Guard</option>
               <option value="infinite_loop">Loop Guard</option>
@@ -662,14 +865,6 @@
           <!-- Breakpoints populated via API -->
         </div>
       </div>
-
-      <!-- Time Travel Branches -->
-      <div>
-        <div class="section-title">Time-Travel Branches</div>
-        <div id="branches-list">
-          <small style="color: var(--text-muted);">No branches created yet. Select any past step and click "Branch from Step" to fork execution.</small>
-        </div>
-      </div>
     </div>
   </main>
 
@@ -680,15 +875,286 @@
     <button class="btn btn-branch" id="btn-branch-current" style="padding: 4px 10px; font-size: 0.75rem;">Branch Here</button>
   </footer>
 
+  <!-- Evaluation Scorecard Modal -->
+  <div class="modal-backdrop" id="eval-modal" onclick="if (event.target === this) closeEvaluationModal()">
+    <div class="modal-card">
+      <div class="section-title" style="margin-bottom: 12px;">
+        <span>📊 Trajectory Evaluation Scorecard</span>
+        <button class="btn btn-ghost" style="padding: 2px 8px;" onclick="closeEvaluationModal()">✕</button>
+      </div>
+      <div id="eval-modal-body" style="font-size: 0.85rem; line-height: 1.55;">Loading...</div>
+    </div>
+  </div>
+
+  <div class="toast-banner" id="toast-banner"></div>
+
   <script>
+    const MODEL_PRICING_FALLBACK = {
+      'claude-opus-4-6': { name: 'Claude Opus 4.6', promptPerMillion: 5.0, completionPerMillion: 25.0, cacheReadPerMillion: 0.5, contextWindow: 1000000 },
+      'claude-sonnet-4-6': { name: 'Claude Sonnet 4.6', promptPerMillion: 3.0, completionPerMillion: 15.0, cacheReadPerMillion: 0.3, contextWindow: 1000000 },
+      'claude-opus-4-5': { name: 'Claude Opus 4.5', promptPerMillion: 5.0, completionPerMillion: 25.0, cacheReadPerMillion: 0.5, contextWindow: 200000 },
+      'claude-sonnet-4-5': { name: 'Claude Sonnet 4.5', promptPerMillion: 3.0, completionPerMillion: 15.0, cacheReadPerMillion: 0.3, contextWindow: 200000 },
+      'claude-haiku-4-5': { name: 'Claude Haiku 4.5', promptPerMillion: 1.0, completionPerMillion: 5.0, cacheReadPerMillion: 0.1, contextWindow: 200000 },
+      'claude-3.5-sonnet': { name: 'Claude 3.5 Sonnet', promptPerMillion: 3.0, completionPerMillion: 15.0, cacheReadPerMillion: 0.3, contextWindow: 200000 },
+      'gpt-5': { name: 'GPT-5', promptPerMillion: 1.25, completionPerMillion: 10.0, cacheReadPerMillion: 0.125, contextWindow: 400000 },
+      'gpt-5-mini': { name: 'GPT-5 Mini', promptPerMillion: 0.25, completionPerMillion: 2.0, cacheReadPerMillion: 0.025, contextWindow: 400000 },
+      'gpt-4.1': { name: 'GPT-4.1', promptPerMillion: 2.0, completionPerMillion: 8.0, cacheReadPerMillion: 0.5, contextWindow: 1000000 },
+      'gpt-4o': { name: 'GPT-4o', promptPerMillion: 2.5, completionPerMillion: 10.0, cacheReadPerMillion: 1.25, contextWindow: 128000 },
+      'gpt-4o-mini': { name: 'GPT-4o Mini', promptPerMillion: 0.15, completionPerMillion: 0.6, cacheReadPerMillion: 0.075, contextWindow: 128000 },
+      'o3': { name: 'OpenAI o3', promptPerMillion: 2.0, completionPerMillion: 8.0, cacheReadPerMillion: 0.5, contextWindow: 200000 },
+      'gemini-2.5-pro': { name: 'Gemini 2.5 Pro', promptPerMillion: 1.25, completionPerMillion: 10.0, cacheReadPerMillion: 0.3125, contextWindow: 1000000 },
+      'gemini-2.5-flash': { name: 'Gemini 2.5 Flash', promptPerMillion: 0.3, completionPerMillion: 2.5, cacheReadPerMillion: 0.075, contextWindow: 1000000 },
+      'gemini-2.0-flash': { name: 'Gemini 2.0 Flash', promptPerMillion: 0.1, completionPerMillion: 0.4, cacheReadPerMillion: 0.025, contextWindow: 1000000 },
+      'deepseek-v3.2': { name: 'DeepSeek-V3.2', promptPerMillion: 0.28, completionPerMillion: 0.42, cacheReadPerMillion: 0.028, contextWindow: 128000 },
+      'default': { name: 'Standard LLM Benchmark', promptPerMillion: 3.0, completionPerMillion: 15.0, cacheReadPerMillion: 0.75, contextWindow: 128000 }
+    };
+
+    const UNIFIED_SECRET_RULES = [
+      {
+        regex: /\b(sk-(?!ant-)[a-zA-Z0-9_-]{16,})\b/g,
+        replace: (m) => `${m.slice(0, m.startsWith('sk-proj-') ? 8 : 6)}****[REDACTED]`
+      },
+      {
+        regex: /\b(sk-ant-[a-zA-Z0-9_-]{16,})\b/g,
+        replace: (m) => `${m.slice(0, 13)}****[REDACTED]`
+      },
+      {
+        regex: /\b(AIza[0-9A-Za-z_-]{25,})\b/g,
+        replace: (m) => `${m.slice(0, 10)}****[REDACTED]`
+      },
+      {
+        regex: /\b((?:ghp|gho|ghu|ghs|ghr)_[a-zA-Z0-9]{16,}|github_pat_[a-zA-Z0-9_]{24,})\b/g,
+        replace: (m) => `${m.slice(0, m.startsWith('github_pat_') ? 15 : 8)}****[REDACTED]`
+      },
+      {
+        regex: /\b(hf_[a-zA-Z0-9]{16,})\b/g,
+        replace: (m) => `${m.slice(0, 7)}****[REDACTED]`
+      },
+      {
+        regex: /\b(xox[baprs]-[0-9a-zA-Z-]{10,})\b/g,
+        replace: (m) => `${m.slice(0, 9)}****[REDACTED]`
+      },
+      {
+        regex: /\b(AKIA[0-9A-Z]{16})\b/g,
+        replace: (m) => `${m.slice(0, 8)}****[REDACTED]`
+      },
+      {
+        regex: /\b((?:pk|rk)_live_[0-9a-zA-Z]{16,})\b/g,
+        replace: (m) => `${m.slice(0, 12)}****[REDACTED]`
+      },
+      {
+        regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/g,
+        replace: () => '-----BEGIN PRIVATE KEY-----\n[REDACTED PRIVATE KEY]\n-----END PRIVATE KEY-----'
+      },
+      {
+        regex: /\b(Bearer\s+)([a-zA-Z0-9_\-\.]{16,})\b/gi,
+        replace: (_m, prefix) => `${prefix}****[REDACTED]`
+      },
+      {
+        regex: /\b(eyJ[a-zA-Z0-9_-]{8,}\.eyJ[a-zA-Z0-9_-]{8,}\.[a-zA-Z0-9_-]{8,})\b/g,
+        replace: (m) => `${m.slice(0, 10)}****[REDACTED]`
+      }
+    ];
+
     let events = [];
+    let eventIndexById = new Map();
+    let cardElementsByIndex = new Map();
     let breakpoints = [];
     let chaosRules = [];
+    let branches = [];
+    let activeBranchId = 'main';
     let selectedIndex = -1;
     let currentSession = null;
+    let latestCostEval = null;
+    let latestEvalResult = null;
+    let latestPinsState = { pins: [], alerts: [] };
+    let latestKvState = null;
+    let causalDag = { edges: [], criticalPathIds: [], criticalPathMs: 0, rootCauses: [] };
+    let criticalPathIdSet = new Set();
+    let rootCauseByEventId = new Map();
     let activeFilterKind = 'all';
     let searchQuery = '';
     let isRedactionActive = false;
+
+    let tokenTotals = { total: 0, prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0 };
+    let detectedModelKey = '';
+
+    let searchDebounceTimer = null;
+    let evalDebounceTimer = null;
+    let analyticsDebounceTimer = null;
+    let toastTimer = null;
+
+    function getAuthToken() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('token') || localStorage.getItem('agentwire_token') || '';
+      } catch {
+        return '';
+      }
+    }
+
+    function apiFetch(url, options = {}) {
+      const token = getAuthToken();
+      const headers = new Headers(options.headers || {});
+      if (token && !headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      return fetch(url, { ...options, headers });
+    }
+
+    function showToast(message) {
+      const el = document.getElementById('toast-banner');
+      if (!el) return;
+      el.textContent = message;
+      el.style.display = 'block';
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.style.display = 'none';
+      }, 3000);
+    }
+
+    function prepareEvent(ev) {
+      if (!ev || typeof ev !== 'object') return ev;
+      if (typeof ev._searchText !== 'string') {
+        let payloadText = '';
+        try {
+          payloadText = ev.payload !== undefined ? JSON.stringify(ev.payload) : '';
+        } catch {
+          payloadText = String(ev.payload || '');
+        }
+        ev._searchText = `${ev.kind || ''} ${ev.source || ''} ${ev.summary || ''} ${ev.mcpMethod || ''} ${ev.rpcId ?? ''} ${payloadText}`.toLowerCase();
+      }
+      if (ev.payload && typeof ev.payload.model === 'string' && ev.payload.model.trim()) {
+        detectedModelKey = ev.payload.model.trim();
+      }
+      return ev;
+    }
+
+    function rebuildIndexesAndTotals() {
+      eventIndexById = new Map();
+      tokenTotals = { total: 0, prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0 };
+      for (let i = 0; i < events.length; i++) {
+        const ev = prepareEvent(events[i]);
+        if (ev.id) eventIndexById.set(ev.id, i);
+        const m = ev.metrics;
+        if (m) {
+          tokenTotals.total += m.totalEstimatedTokens || 0;
+          tokenTotals.prompt += m.promptTokens || 0;
+          tokenTotals.completion += m.completionTokens || 0;
+          tokenTotals.cacheRead += m.cacheReadTokens || 0;
+          tokenTotals.cacheWrite += m.cacheWriteTokens || 0;
+        }
+      }
+    }
+
+    function accumulateEventTotals(ev, idx) {
+      prepareEvent(ev);
+      if (ev.id) eventIndexById.set(ev.id, idx);
+      const m = ev.metrics;
+      if (m) {
+        tokenTotals.total += m.totalEstimatedTokens || 0;
+        tokenTotals.prompt += m.promptTokens || 0;
+        tokenTotals.completion += m.completionTokens || 0;
+        tokenTotals.cacheRead += m.cacheReadTokens || 0;
+        tokenTotals.cacheWrite += m.cacheWriteTokens || 0;
+      }
+    }
+
+    function resolveFallbackPricing(modelKey) {
+      const normalized = (modelKey || 'default').trim().toLowerCase();
+      if (MODEL_PRICING_FALLBACK[normalized]) return MODEL_PRICING_FALLBACK[normalized];
+      const dotVariant = normalized.replace(/-(\d)-(\d)/g, '-$1.$2');
+      if (MODEL_PRICING_FALLBACK[dotVariant]) return MODEL_PRICING_FALLBACK[dotVariant];
+      const keys = Object.keys(MODEL_PRICING_FALLBACK).filter((k) => k !== 'default').sort((a, b) => b.length - a.length);
+      for (const k of keys) {
+        if (normalized.startsWith(`${k}-`) || dotVariant.startsWith(`${k}-`) || normalized.startsWith(`${k}:`)) {
+          return MODEL_PRICING_FALLBACK[k];
+        }
+      }
+      return MODEL_PRICING_FALLBACK.default;
+    }
+
+    function computeEffectiveCostEval() {
+      if (latestCostEval && typeof latestCostEval.estimatedCostUsd === 'number') {
+        return latestCostEval;
+      }
+      const modelHint =
+        currentSession?.modelKey ||
+        detectedModelKey ||
+        currentSession?.evaluation?.modelName ||
+        'default';
+      const pricing = resolveFallbackPricing(modelHint);
+      const hasPromptBreakdown = tokenTotals.prompt > 0 || tokenTotals.completion > 0;
+      const regularPrompt = hasPromptBreakdown
+        ? Math.max(0, tokenTotals.prompt - tokenTotals.cacheRead - tokenTotals.cacheWrite)
+        : Math.round(tokenTotals.total * 0.7);
+      const completion = hasPromptBreakdown
+        ? tokenTotals.completion
+        : Math.max(0, tokenTotals.total - regularPrompt - tokenTotals.cacheRead - tokenTotals.cacheWrite);
+
+      const promptCost = (regularPrompt / 1_000_000) * pricing.promptPerMillion;
+      const cacheCost = (tokenTotals.cacheRead / 1_000_000) * (pricing.cacheReadPerMillion ?? pricing.promptPerMillion * 0.25);
+      const completionCost = (completion / 1_000_000) * pricing.completionPerMillion;
+      const costUsd = latestEvalResult?.metrics?.totalCostUsd > 0
+        ? latestEvalResult.metrics.totalCostUsd
+        : promptCost + cacheCost + completionCost;
+
+      const ctxWindow = pricing.contextWindow || 128000;
+      const ctxPct = Math.min(100, (tokenTotals.total / ctxWindow) * 100);
+      return {
+        modelName: pricing.name,
+        estimatedCostUsd: costUsd,
+        formattedCost: costUsd < 0.001 ? `$${costUsd.toFixed(4)}` : costUsd < 0.01 ? `$${costUsd.toFixed(3)}` : `$${costUsd.toFixed(2)}`,
+        contextWindow: ctxWindow,
+        contextUsedPct: Number(ctxPct.toFixed(1)),
+        contextHealth: ctxPct >= 90 ? 'critical' : ctxPct >= 70 ? 'warning' : 'healthy'
+      };
+    }
+
+    function formatContextWindowLabel(ctx) {
+      if (!ctx) return '128k';
+      if (ctx >= 1000000) return `${(ctx / 1000000).toFixed(ctx % 1000000 === 0 ? 0 : 1)}M`;
+      return `${Math.round(ctx / 1000)}k`;
+    }
+
+    function updateHeaderStats() {
+      document.getElementById('event-count').textContent = events.length;
+      document.getElementById('total-tokens').textContent =
+        tokenTotals.total > 1000 ? `${(tokenTotals.total / 1000).toFixed(1)}k tk` : `${tokenTotals.total} tk`;
+
+      const costEval = computeEffectiveCostEval();
+      document.getElementById('est-cost').textContent = costEval.formattedCost || `$${Number(costEval.estimatedCostUsd || 0).toFixed(4)}`;
+
+      const ctxGauge = document.getElementById('context-gauge');
+      ctxGauge.textContent = `${Number(costEval.contextUsedPct || 0).toFixed(1)}%`;
+      ctxGauge.style.color =
+        costEval.contextHealth === 'critical'
+          ? 'var(--accent-red)'
+          : costEval.contextHealth === 'warning'
+            ? 'var(--accent-yellow)'
+            : 'var(--accent-cyan)';
+
+      const modelLabel = document.getElementById('model-name');
+      if (modelLabel) {
+        modelLabel.textContent = `${costEval.modelName} (${formatContextWindowLabel(costEval.contextWindow)})`;
+      }
+
+      if (currentSession) {
+        document.getElementById('session-id').textContent = currentSession.sessionId || 'active';
+        const mcpPill = document.getElementById('mcp-meta-pill');
+        const mcpLabel = document.getElementById('mcp-version-label');
+        if (currentSession.mcpProtocolVersion) {
+          mcpPill.style.display = 'inline-flex';
+          mcpLabel.textContent = currentSession.mcpProtocolVersion;
+        } else {
+          mcpPill.style.display = 'none';
+        }
+      }
+
+      const scrubber = document.getElementById('time-scrubber');
+      scrubber.max = Math.max(0, events.length - 1);
+      scrubber.value = selectedIndex >= 0 ? selectedIndex : Math.max(0, events.length - 1);
+    }
 
     // Connect to Server-Sent Events (SSE)
     const eventSource = new EventSource('/api/events');
@@ -697,30 +1163,63 @@
       try {
         const msg = JSON.parse(e.data);
         if (msg.type === 'init') {
-          currentSession = msg.session;
-          events = msg.session.events || [];
-          breakpoints = msg.session.breakpoints || [];
-          chaosRules = msg.session.chaosRules || [];
-          renderAll();
+          applySessionSnapshot(msg.session);
           loadBreakpoints();
           loadChaosRules();
           updateEvaluationScore();
+          refreshAnalyticsPanels();
         } else if (msg.type === 'event') {
-          events.push(msg.data);
-          renderAll();
-          updateEvaluationScore();
+          const ev = msg.data;
+          const idx = events.length;
+          events.push(ev);
+          accumulateEventTotals(ev, idx);
+          if (msg.cost) {
+            latestCostEval = msg.cost;
+          }
+          if (ev.mcpProtocolVersion && currentSession) {
+            currentSession.mcpProtocolVersion = ev.mcpProtocolVersion;
+          }
+          updateHeaderStats();
+          appendEventCard(ev, idx);
+          scheduleEvaluationRefresh();
+          if (
+            ev.toolPinAlerts?.length ||
+            ev.kvCacheAnalysis ||
+            ev.kind === 'tool_list' ||
+            ev.kind === 'error' ||
+            ev.kind === 'kv_cache_break' ||
+            ev.kind === 'tool_poisoning' ||
+            ev.kind === 'rug_pull' ||
+            events.length <= 5
+          ) {
+            scheduleAnalyticsRefresh();
+          }
           if (selectedIndex === -1 || selectedIndex === events.length - 2) {
             selectEvent(events.length - 1);
           }
+        } else if (msg.type === 'branch_switched' || msg.type === 'branch_created') {
+          if (msg.session) {
+            applySessionSnapshot(msg.session);
+            updateEvaluationScore();
+            refreshAnalyticsPanels();
+          } else {
+            loadBranches();
+          }
         } else if (msg.type === 'breakpoint_hit') {
-          const ev = events.find(x => x.id === msg.data.event?.id);
-          if (ev) ev.paused = true;
-          renderAll();
-          selectEvent(events.findIndex(x => x.id === msg.data.event?.id));
+          const idx = events.findIndex((x) => x.id === msg.data?.event?.id);
+          if (idx >= 0) {
+            events[idx].paused = true;
+            updateEventCardInPlace(idx);
+            selectEvent(idx);
+          }
         } else if (msg.type === 'breakpoint_resumed') {
-          const ev = events.find(x => x.paused);
-          if (ev) ev.paused = false;
-          renderAll();
+          for (let i = 0; i < events.length; i++) {
+            if (events[i].paused) {
+              events[i].paused = false;
+              updateEventCardInPlace(i);
+            }
+          }
+          if (selectedIndex >= 0) selectEvent(selectedIndex);
         } else if (msg.type === 'chaos_fault' || msg.type === 'chaos_delay') {
           loadChaosRules();
         }
@@ -729,25 +1228,118 @@
       }
     };
 
+    eventSource.onerror = () => {
+      const live = document.getElementById('live-indicator');
+      if (live) {
+        live.textContent = '● RECONNECTING';
+        live.style.color = 'var(--accent-yellow)';
+      }
+    };
+
+    eventSource.onopen = () => {
+      const live = document.getElementById('live-indicator');
+      if (live) {
+        live.textContent = '● LIVE';
+        live.style.color = 'var(--accent-green)';
+      }
+    };
+
+    function applySessionSnapshot(session) {
+      currentSession = session || null;
+      events = (session?.events || []).slice();
+      breakpoints = session?.breakpoints || [];
+      chaosRules = session?.chaosRules || [];
+      branches = session?.branches || [];
+      activeBranchId = session?.activeBranchId || 'main';
+      latestCostEval = session?.costEvaluation || null;
+      if (session?.causalGraph) {
+        applyCausalGraph(session.causalGraph, false);
+      }
+      if (selectedIndex >= events.length) {
+        selectedIndex = events.length - 1;
+      }
+      renderAll();
+      renderBranches();
+    }
+
+    function scheduleEvaluationRefresh() {
+      if (evalDebounceTimer) clearTimeout(evalDebounceTimer);
+      evalDebounceTimer = setTimeout(() => {
+        evalDebounceTimer = null;
+        updateEvaluationScore();
+      }, 350);
+    }
+
+    function scheduleAnalyticsRefresh() {
+      if (analyticsDebounceTimer) clearTimeout(analyticsDebounceTimer);
+      analyticsDebounceTimer = setTimeout(() => {
+        analyticsDebounceTimer = null;
+        refreshAnalyticsPanels();
+      }, 400);
+    }
+
+    function refreshAnalyticsPanels() {
+      loadDag();
+      loadPins();
+      loadKvCache();
+      loadBranches();
+    }
+
     function updateEvaluationScore() {
-      fetch('/api/eval')
-        .then(res => res.json())
-        .then(evalResult => {
+      apiFetch('/api/eval')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((evalResult) => {
+          if (!evalResult) return;
+          latestEvalResult = evalResult;
           const badge = document.getElementById('score-badge');
-          if (badge && evalResult) {
+          if (badge) {
             badge.textContent = `${evalResult.overallScore} ${evalResult.grade}`;
-            badge.className = `score-badge ${evalResult.overallScore >= 80 ? 'score-a' : evalResult.overallScore >= 60 ? 'score-c' : 'score-f'}`;
+            badge.className = `score-badge ${
+              evalResult.overallScore >= 85
+                ? 'score-a'
+                : evalResult.overallScore >= 70
+                  ? 'score-b'
+                  : evalResult.overallScore >= 55
+                    ? 'score-c'
+                    : 'score-f'
+            }`;
+          }
+          if (evalResult.metrics?.totalCostUsd > 0 && !latestCostEval) {
+            updateHeaderStats();
           }
         })
         .catch(() => {});
     }
 
     function showEvaluationModal() {
-      fetch('/api/eval')
-        .then(res => res.json())
-        .then(e => {
-          alert(`📊 Trajectory Evaluation Scorecard:\nOverall: ${e.overallScore}/100 (Grade: ${e.grade})\n- Safety: ${e.dimensions.safety}/100\n- Efficiency: ${e.dimensions.efficiency}/100\n- Reliability: ${e.dimensions.reliability}/100\n- Speed: ${e.dimensions.speed}/100\n\nTop Recommendation: ${e.recommendations[0] || 'Clean trajectory'}`);
+      const modal = document.getElementById('eval-modal');
+      const body = document.getElementById('eval-modal-body');
+      modal.classList.add('open');
+      body.innerHTML = '<span style="color: var(--text-muted);">Evaluating trajectory...</span>';
+      apiFetch('/api/eval')
+        .then((res) => res.json())
+        .then((e) => {
+          latestEvalResult = e;
+          const recs = (e.recommendations || []).map((r) => `<li style="margin-bottom: 4px;">${escapeHtml(r)}</li>`).join('');
+          body.innerHTML = `
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+              <span class="stat-pill">Overall: <b class="stat-value">${e.overallScore}/100 (${escapeHtml(e.grade)})</b></span>
+              <span class="stat-pill">Safety: <b>${e.dimensions?.safety ?? 0}</b></span>
+              <span class="stat-pill">Efficiency: <b>${e.dimensions?.efficiency ?? 0}</b></span>
+              <span class="stat-pill">Reliability: <b>${e.dimensions?.reliability ?? 0}</b></span>
+              <span class="stat-pill">Speed: <b>${e.dimensions?.speed ?? 0}</b></span>
+            </div>
+            <div class="section-title">Recommendations</div>
+            <ul style="padding-left: 18px; color: #cbd5e1;">${recs || '<li>Clean trajectory</li>'}</ul>
+          `;
+        })
+        .catch(() => {
+          body.innerHTML = '<span style="color: var(--accent-red);">Failed to load trajectory evaluation.</span>';
         });
+    }
+
+    function closeEvaluationModal() {
+      document.getElementById('eval-modal').classList.remove('open');
     }
 
     function toggleRedaction() {
@@ -759,10 +1351,349 @@
       if (selectedIndex >= 0) selectEvent(selectedIndex);
     }
 
+    // Branches
+    function loadBranches() {
+      apiFetch('/api/branches')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!data) return;
+          if (Array.isArray(data)) {
+            branches = data;
+          } else {
+            branches = data.branches || [];
+            if (data.activeBranchId) activeBranchId = data.activeBranchId;
+          }
+          renderBranches();
+        })
+        .catch(() => renderBranches());
+    }
+
+    function renderBranches() {
+      const el = document.getElementById('branches-list');
+      if (!el) return;
+      if (!branches || branches.length === 0) {
+        el.innerHTML = `<div class="branch-item active"><div style="display:flex;justify-content:space-between;align-items:center;"><span class="bp-pattern">main</span><span class="badge-tag tag-kv-hit">ACTIVE</span></div><small style="color: var(--text-muted);">${events.length} events • root trajectory</small></div>`;
+        return;
+      }
+      el.innerHTML = '';
+      branches.forEach((br) => {
+        const isActive = br.branchId === activeBranchId;
+        const count = Array.isArray(br.eventsSnapshot) ? br.eventsSnapshot.length : isActive ? events.length : '?';
+        const row = document.createElement('div');
+        row.className = `branch-item ${isActive ? 'active' : ''}`;
+        row.onclick = () => {
+          if (!isActive) switchBranch(br.branchId);
+        };
+        row.innerHTML = `
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+            <span class="bp-pattern" style="color: ${isActive ? 'var(--accent-purple)' : 'var(--accent-cyan)'};">${escapeHtml(br.branchId)}</span>
+            ${isActive ? '<span class="badge-tag tag-crit">ACTIVE</span>' : '<span style="font-size:0.68rem;color:var(--text-muted);">Click to switch</span>'}
+          </div>
+          <div style="font-size: 0.78rem; margin-top: 3px; color: var(--text);">${escapeHtml(br.description || 'Branch')}</div>
+          <small style="color: var(--text-muted);">Forked @ step #${br.parentStepIndex ?? 0} • ${count} events</small>
+        `;
+        el.appendChild(row);
+      });
+    }
+
+    function switchBranch(branchId) {
+      apiFetch('/api/branches/switch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branchId })
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data && data.ok) {
+            if (data.session) {
+              applySessionSnapshot(data.session);
+            } else {
+              activeBranchId = branchId;
+              renderBranches();
+            }
+            if (events.length > 0) {
+              selectEvent(events.length - 1);
+            } else {
+              selectedIndex = -1;
+              document.getElementById('inspector-content').innerHTML =
+                '<p style="color: var(--text-muted); text-align: center; margin-top: 40px;">No events in this branch.</p>';
+            }
+            updateEvaluationScore();
+            refreshAnalyticsPanels();
+            showToast(`Switched to branch ${branchId}`);
+          } else {
+            showToast(data?.error || `Failed to switch branch ${branchId}`);
+          }
+        })
+        .catch(() => showToast('Failed to switch branch'));
+    }
+
+    function forkFromStep(stepIndex) {
+      if (stepIndex < 0 || stepIndex >= events.length) return;
+      apiFetch('/api/branch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stepIndex, description: `Forked from step #${stepIndex}` })
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data && data.ok) {
+            if (data.session) {
+              applySessionSnapshot(data.session);
+            } else {
+              events = events.slice(0, stepIndex + 1);
+              activeBranchId = data.branch?.branchId || activeBranchId;
+              renderAll();
+              loadBranches();
+            }
+            selectEvent(Math.max(0, events.length - 1));
+            updateEvaluationScore();
+            refreshAnalyticsPanels();
+            showToast(`Forked branch ${data.branch?.branchId || ''} at step #${stepIndex}`);
+          } else {
+            showToast(data?.error || 'Failed to create branch');
+          }
+        })
+        .catch(() => showToast('Failed to create branch'));
+    }
+
+    // Tool-Pin / Rug-Pull Panel
+    function loadPins() {
+      apiFetch('/api/pins')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data) {
+            latestPinsState = {
+              pins: data.pins || [],
+              alerts: data.alerts || []
+            };
+          } else {
+            derivePinsFromEvents();
+          }
+          renderPinsPanel();
+        })
+        .catch(() => {
+          derivePinsFromEvents();
+          renderPinsPanel();
+        });
+    }
+
+    function derivePinsFromEvents() {
+      const alerts = [];
+      for (const ev of events) {
+        if (Array.isArray(ev.toolPinAlerts)) {
+          alerts.push(...ev.toolPinAlerts);
+        }
+      }
+      latestPinsState = { pins: latestPinsState.pins || [], alerts };
+    }
+
+    function renderPinsPanel() {
+      const el = document.getElementById('pins-panel');
+      if (!el) return;
+      const pins = latestPinsState.pins || [];
+      const eventAlerts = [];
+      events.forEach((ev, idx) => {
+        if (Array.isArray(ev.toolPinAlerts)) {
+          ev.toolPinAlerts.forEach((a) => eventAlerts.push({ ...a, stepIdx: idx }));
+        }
+      });
+      const alerts = eventAlerts.length > 0 ? eventAlerts : latestPinsState.alerts || [];
+      const criticalAlerts = alerts.filter((a) => a.alertType !== 'new_tool');
+
+      if (pins.length === 0 && alerts.length === 0) {
+        el.innerHTML = '<small style="color: var(--text-muted);">No MCP tool pins recorded yet.</small>';
+        return;
+      }
+
+      let html = `
+        <div class="kv-summary-box" style="margin-bottom: 6px;">
+          <div class="kv-row">
+            <span style="color: var(--text-muted);">Pinned Tools:</span>
+            <b style="color: var(--accent-cyan); font-family: var(--font-mono);">${pins.length}</b>
+          </div>
+          <div class="kv-row">
+            <span style="color: var(--text-muted);">Supply-Chain Alerts:</span>
+            <b style="color: ${criticalAlerts.length > 0 ? 'var(--accent-red)' : 'var(--accent-green)'}; font-family: var(--font-mono);">${criticalAlerts.length}</b>
+          </div>
+        </div>
+      `;
+
+      criticalAlerts.slice(-4).reverse().forEach((a) => {
+        const clickAttr = typeof a.stepIdx === 'number' ? `onclick="selectEvent(${a.stepIdx})" style="cursor:pointer;"` : '';
+        html += `
+          <div class="pin-item" ${clickAttr}>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <span class="bp-pattern" style="color:var(--accent-pink);">${escapeHtml(a.toolName)}</span>
+              <span class="badge-tag ${a.alertType === 'rug_pull' ? 'tag-rug-pull' : a.alertType === 'tool_poisoning' ? 'tag-poison' : 'tag-drift'}">${escapeHtml(String(a.alertType).toUpperCase())}</span>
+            </div>
+            <small style="color: var(--text-muted);">${escapeHtml(a.diffSummary || '')}</small>
+          </div>
+        `;
+      });
+
+      el.innerHTML = html;
+    }
+
+    // KV-Cache Panel
+    function loadKvCache() {
+      apiFetch('/api/kv-cache')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data) {
+            latestKvState = data;
+          } else {
+            latestKvState = null;
+          }
+          renderKvPanel();
+        })
+        .catch(() => {
+          latestKvState = null;
+          renderKvPanel();
+        });
+    }
+
+    function renderKvPanel() {
+      const el = document.getElementById('kv-panel');
+      if (!el) return;
+
+      const analyses = Array.isArray(latestKvState?.turns)
+        ? latestKvState.turns
+        : Array.isArray(latestKvState?.history)
+          ? latestKvState.history
+          : events.map((ev) => ev.kvCacheAnalysis).filter(Boolean);
+
+      if (analyses.length === 0) {
+        el.innerHTML = '<small style="color: var(--text-muted);">No prompt-turn prefix telemetry yet.</small>';
+        return;
+      }
+
+      const avgHitRatio =
+        typeof latestKvState?.avgCacheHitRatio === 'number'
+          ? latestKvState.avgCacheHitRatio
+          : analyses.reduce((sum, a) => sum + (a.cacheHitRatio || 0), 0) / analyses.length;
+      const breaks = analyses.filter(
+        (a) => a.breakCause && a.breakCause !== 'first_turn' && a.breakCause !== 'clean_extension' && (a.wastedTokensEst || 0) > 0
+      );
+      const wastedCost =
+        typeof latestKvState?.totalWastedCostUsd === 'number'
+          ? latestKvState.totalWastedCostUsd
+          : analyses.reduce((sum, a) => sum + (a.wastedCostUsdEst || 0), 0);
+      const latest = analyses[analyses.length - 1];
+
+      el.innerHTML = `
+        <div class="kv-summary-box">
+          <div class="kv-row">
+            <span style="color: var(--text-muted);">Avg Prefix Hit Ratio:</span>
+            <b style="color: ${avgHitRatio >= 0.7 ? 'var(--accent-green)' : avgHitRatio >= 0.4 ? 'var(--accent-yellow)' : 'var(--accent-orange)'}; font-family: var(--font-mono);">${(avgHitRatio * 100).toFixed(1)}%</b>
+          </div>
+          <div class="kv-row">
+            <span style="color: var(--text-muted);">Prefix Breaks:</span>
+            <b style="color: ${breaks.length > 0 ? 'var(--accent-orange)' : 'var(--accent-green)'}; font-family: var(--font-mono);">${breaks.length} / ${analyses.length} turns</b>
+          </div>
+          <div class="kv-row">
+            <span style="color: var(--text-muted);">Wasted Re-Prefill:</span>
+            <b style="color: var(--accent-yellow); font-family: var(--font-mono);">$${wastedCost.toFixed(4)}</b>
+          </div>
+          <div class="kv-row">
+            <span style="color: var(--text-muted);">Latest Turn Cause:</span>
+            <span class="badge-tag ${latest.breakCause === 'clean_extension' || latest.breakCause === 'first_turn' ? 'tag-kv-hit' : 'tag-kv-break'}">${escapeHtml(latest.breakCause)}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // Causal DAG Panel
+    function loadDag() {
+      apiFetch('/api/dag')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((dag) => {
+          if (dag && Array.isArray(dag.edges)) {
+            applyCausalGraph(dag, true);
+          } else if (currentSession?.causalGraph) {
+            applyCausalGraph(currentSession.causalGraph, true);
+          } else {
+            renderDagPanel();
+          }
+        })
+        .catch(() => {
+          if (currentSession?.causalGraph) {
+            applyCausalGraph(currentSession.causalGraph, true);
+          } else {
+            renderDagPanel();
+          }
+        });
+    }
+
+    function applyCausalGraph(dag, refreshBadges) {
+      causalDag = dag || { edges: [], criticalPathIds: [], criticalPathMs: 0, rootCauses: [] };
+      criticalPathIdSet = new Set(causalDag.criticalPathIds || []);
+      rootCauseByEventId = new Map();
+      (causalDag.rootCauses || []).forEach((rc) => {
+        if (rc && rc.eventId) rootCauseByEventId.set(rc.eventId, rc);
+      });
+      renderDagPanel();
+      if (refreshBadges) {
+        for (let i = 0; i < events.length; i++) {
+          if (criticalPathIdSet.has(events[i].id) || rootCauseByEventId.has(events[i].id)) {
+            updateEventCardInPlace(i);
+          }
+        }
+        if (selectedIndex >= 0) selectEvent(selectedIndex);
+      }
+    }
+
+    function renderDagPanel() {
+      const el = document.getElementById('dag-panel');
+      if (!el) return;
+      const critIds = causalDag.criticalPathIds || [];
+      const roots = causalDag.rootCauses || [];
+      if (critIds.length === 0 && roots.length === 0) {
+        el.innerHTML = '<small style="color: var(--text-muted);">Waiting for causal trace edges...</small>';
+        return;
+      }
+
+      const pathPills = critIds.slice(0, 8).map((id) => {
+        const idx = eventIndexById.get(id);
+        const label = idx !== undefined ? `#${idx}` : id.slice(0, 8);
+        return idx !== undefined
+          ? `<span class="dag-pill" onclick="selectEvent(${idx})" title="Jump to critical path step ${label}">${escapeHtml(label)}</span>`
+          : `<span class="dag-pill">${escapeHtml(label)}</span>`;
+      }).join('');
+      const extraCount = critIds.length > 8 ? `<span class="dag-pill">+${critIds.length - 8}</span>` : '';
+
+      let html = `
+        <div class="kv-summary-box" style="margin-bottom: 6px;">
+          <div class="kv-row">
+            <span style="color: var(--text-muted);">Critical Path:</span>
+            <b style="color: var(--accent-purple); font-family: var(--font-mono);">${critIds.length} steps • ${Math.round(causalDag.criticalPathMs || 0)}ms</b>
+          </div>
+          <div class="dag-path-list">${pathPills}${extraCount}</div>
+        </div>
+      `;
+
+      roots.slice(0, 3).forEach((rc) => {
+        const idx = eventIndexById.get(rc.eventId);
+        const jumpAttr = idx !== undefined ? `onclick="selectEvent(${idx})"` : '';
+        html += `
+          <div class="dag-root-item" ${jumpAttr}>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <span style="font-size:0.75rem;font-weight:700;color:var(--accent-red);">Root Cause ${idx !== undefined ? `#${idx}` : ''}</span>
+              <span class="badge-tag tag-root-cause">${rc.impactedCount} impacted</span>
+            </div>
+            <div style="font-size:0.76rem;color:var(--text);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(maskText(rc.summary || rc.eventId))}</div>
+          </div>
+        `;
+      });
+
+      el.innerHTML = html;
+    }
+
+    // Breakpoints
     function loadBreakpoints() {
-      fetch('/api/breakpoints')
-        .then(res => res.json())
-        .then(rules => {
+      apiFetch('/api/breakpoints')
+        .then((res) => res.json())
+        .then((rules) => {
           breakpoints = rules || [];
           renderBreakpoints();
         })
@@ -776,17 +1707,17 @@
         return;
       }
       el.innerHTML = '';
-      breakpoints.forEach(bp => {
+      breakpoints.forEach((bp) => {
         const row = document.createElement('div');
         row.className = 'bp-item';
         row.innerHTML = `
           <div>
             <div class="bp-pattern">${escapeHtml(bp.pattern || bp.type)}</div>
-            <small style="color: var(--text-muted);">${bp.type} • action: ${bp.action}</small>
+            <small style="color: var(--text-muted);">${escapeHtml(bp.type)} • action: ${escapeHtml(bp.action)}</small>
           </div>
           <div style="display: flex; gap: 6px; align-items: center;">
-            <button class="btn btn-ghost" style="padding: 2px 5px; font-size: 0.68rem; color: ${bp.enabled ? 'var(--accent-green)' : 'var(--text-muted)'};" onclick="toggleBp('${bp.id}', ${!bp.enabled})">${bp.enabled ? 'ON' : 'OFF'}</button>
-            <button class="btn btn-ghost" style="padding: 2px 5px; font-size: 0.68rem; color: var(--accent-red);" onclick="deleteBp('${bp.id}')">✕</button>
+            <button class="btn btn-ghost" style="padding: 2px 5px; font-size: 0.68rem; color: ${bp.enabled ? 'var(--accent-green)' : 'var(--text-muted)'};" onclick="toggleBp('${escapeAttr(bp.id)}', ${!bp.enabled})">${bp.enabled ? 'ON' : 'OFF'}</button>
+            <button class="btn btn-ghost" style="padding: 2px 5px; font-size: 0.68rem; color: var(--accent-red);" onclick="deleteBp('${escapeAttr(bp.id)}')">✕</button>
           </div>
         `;
         el.appendChild(row);
@@ -802,7 +1733,7 @@
       const type = document.getElementById('new-bp-type').value;
       const pattern = document.getElementById('new-bp-pattern').value.trim();
       const action = document.getElementById('new-bp-action').value;
-      fetch('/api/breakpoints', {
+      apiFetch('/api/breakpoints', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type, pattern, action, enabled: true })
@@ -813,7 +1744,7 @@
     }
 
     function toggleBp(id, enabled) {
-      fetch('/api/breakpoints/toggle', {
+      apiFetch('/api/breakpoints/toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, enabled })
@@ -821,7 +1752,7 @@
     }
 
     function deleteBp(id) {
-      fetch('/api/breakpoints', {
+      apiFetch('/api/breakpoints', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id })
@@ -830,9 +1761,9 @@
 
     // Chaos Studio
     function loadChaosRules() {
-      fetch('/api/chaos')
-        .then(res => res.json())
-        .then(rules => {
+      apiFetch('/api/chaos')
+        .then((res) => res.json())
+        .then((rules) => {
           chaosRules = rules || [];
           renderChaosRules();
         })
@@ -846,17 +1777,17 @@
         return;
       }
       el.innerHTML = '';
-      chaosRules.forEach(cr => {
+      chaosRules.forEach((cr) => {
         const row = document.createElement('div');
         row.className = 'bp-item';
         row.innerHTML = `
           <div>
-            <div class="bp-pattern" style="color: var(--accent-orange);">${escapeHtml(cr.toolName || '*')} (${cr.action})</div>
-            <small style="color: var(--text-muted);">${cr.delayMs ? `${cr.delayMs}ms delay` : cr.action}</small>
+            <div class="bp-pattern" style="color: var(--accent-orange);">${escapeHtml(cr.toolName || '*')} (${escapeHtml(cr.action)})</div>
+            <small style="color: var(--text-muted);">${cr.delayMs ? `${cr.delayMs}ms delay` : escapeHtml(cr.action)}</small>
           </div>
           <div style="display: flex; gap: 6px; align-items: center;">
-            <button class="btn btn-ghost" style="padding: 2px 5px; font-size: 0.68rem; color: ${cr.enabled ? 'var(--accent-orange)' : 'var(--text-muted)'};" onclick="toggleChaos('${cr.id}', ${!cr.enabled})">${cr.enabled ? 'ON' : 'OFF'}</button>
-            <button class="btn btn-ghost" style="padding: 2px 5px; font-size: 0.68rem; color: var(--accent-red);" onclick="deleteChaos('${cr.id}')">✕</button>
+            <button class="btn btn-ghost" style="padding: 2px 5px; font-size: 0.68rem; color: ${cr.enabled ? 'var(--accent-orange)' : 'var(--text-muted)'};" onclick="toggleChaos('${escapeAttr(cr.id)}', ${!cr.enabled})">${cr.enabled ? 'ON' : 'OFF'}</button>
+            <button class="btn btn-ghost" style="padding: 2px 5px; font-size: 0.68rem; color: var(--accent-red);" onclick="deleteChaos('${escapeAttr(cr.id)}')">✕</button>
           </div>
         `;
         el.appendChild(row);
@@ -872,7 +1803,7 @@
       const action = document.getElementById('new-chaos-action').value;
       const toolName = document.getElementById('new-chaos-tool').value.trim() || '*';
       const delayMs = parseInt(document.getElementById('new-chaos-delay').value, 10) || 1000;
-      fetch('/api/chaos', {
+      apiFetch('/api/chaos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, toolName, delayMs, enabled: true })
@@ -883,7 +1814,7 @@
     }
 
     function toggleChaos(id, enabled) {
-      fetch('/api/chaos/toggle', {
+      apiFetch('/api/chaos/toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, enabled })
@@ -891,19 +1822,28 @@
     }
 
     function deleteChaos(id) {
-      fetch('/api/chaos', {
+      apiFetch('/api/chaos', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id })
       }).then(() => loadChaosRules());
     }
 
+    // Filtering & Search (debounced 120ms, precomputed _searchText)
     function setKindFilter(kind) {
       activeFilterKind = kind;
-      document.querySelectorAll('.filter-chips .chip').forEach(c => {
+      document.querySelectorAll('.filter-chips .chip').forEach((c) => {
         c.classList.toggle('active', c.getAttribute('data-filter') === kind);
       });
       applyFilters();
+    }
+
+    function scheduleFilterApply() {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        searchDebounceTimer = null;
+        applyFilters();
+      }, 120);
     }
 
     function applyFilters() {
@@ -911,93 +1851,195 @@
       renderWaterfall();
     }
 
-    function renderAll() {
-      document.getElementById('event-count').textContent = events.length;
-      const totalTokens = events.reduce((sum, ev) => sum + (ev.metrics?.totalEstimatedTokens || 0), 0);
-      document.getElementById('total-tokens').textContent = totalTokens > 1000 ? `${(totalTokens/1000).toFixed(1)}k tk` : `${totalTokens} tk`;
-      
-      const cost = (totalTokens / 1_000_000) * 5.0;
-      document.getElementById('est-cost').textContent = cost < 0.01 ? `$${cost.toFixed(4)}` : `$${cost.toFixed(2)}`;
-      const ctxPct = Math.min(100, (totalTokens / 128_000) * 100).toFixed(1);
-      document.getElementById('context-gauge').textContent = `${ctxPct}%`;
-
-      if (currentSession) {
-        document.getElementById('session-id').textContent = currentSession.sessionId || 'active';
+    function matchesFilter(ev) {
+      if (activeFilterKind !== 'all') {
+        if (activeFilterKind === 'alerts') {
+          const hasAlert =
+            (ev.securityFindings && ev.securityFindings.length > 0) ||
+            (ev.toolPinAlerts && ev.toolPinAlerts.some((a) => a.alertType !== 'new_tool')) ||
+            Boolean(ev.loopAlert) ||
+            ev.kind === 'tool_poisoning' ||
+            ev.kind === 'rug_pull' ||
+            ev.kind === 'prompt_injection' ||
+            ev.kind === 'ssrf_alert';
+          if (!hasAlert) return false;
+        } else if (activeFilterKind === 'kv_cache') {
+          if (!ev.kvCacheAnalysis && ev.kind !== 'kv_cache_break') return false;
+        } else if (activeFilterKind === 'mcp') {
+          const isMcp =
+            Boolean(ev.mcpMethod) ||
+            ev.kind === 'mcp_initialize' ||
+            ev.kind === 'tool_list' ||
+            ev.kind === 'tool_poisoning' ||
+            ev.kind === 'rug_pull' ||
+            ev.kind === 'elicitation_request' ||
+            ev.kind === 'sampling_request' ||
+            ev.kind === 'task_update';
+          if (!isMcp) return false;
+        } else if (ev.kind !== activeFilterKind) {
+          return false;
+        }
       }
+      if (searchQuery) {
+        const text = ensureSearchText(ev);
+        if (!text.includes(searchQuery)) return false;
+      }
+      return true;
+    }
 
-      // Update Scrubber
-      const scrubber = document.getElementById('time-scrubber');
-      scrubber.max = Math.max(0, events.length - 1);
-      scrubber.value = selectedIndex >= 0 ? selectedIndex : events.length - 1;
+    function ensureSearchText(ev) {
+      return prepareEvent(ev)._searchText || '';
+    }
 
+    function renderAll() {
+      rebuildIndexesAndTotals();
+      updateHeaderStats();
       renderWaterfall();
     }
 
     function maskText(str) {
-      if (!isRedactionActive) return str;
-      return str
-        .replace(/\b(sk-[a-zA-Z0-9]{8})[a-zA-Z0-9_-]+\b/g, '$1****[REDACTED]')
-        .replace(/\b(ghp_[a-zA-Z0-9]{4})[a-zA-Z0-9]+\b/g, '$1****[REDACTED]')
-        .replace(/\b(AKIA[0-9A-Z]{4})[0-9A-Z]+\b/g, '$1****[REDACTED]');
+      if (str === null || str === undefined) return '';
+      const text = typeof str === 'string' ? str : String(str);
+      if (!isRedactionActive) return text;
+      let out = text;
+      for (const rule of UNIFIED_SECRET_RULES) {
+        out = out.replace(rule.regex, rule.replace);
+      }
+      return out;
+    }
+
+    function buildCardAlertTags(ev) {
+      let alertTags = '';
+      if (ev.securityFindings && ev.securityFindings.length > 0) {
+        const hasInjection = ev.securityFindings.some((f) => f.category === 'prompt_injection');
+        alertTags += hasInjection
+          ? '<span class="badge-tag tag-injection">INJECTION</span>'
+          : '<span class="badge-tag tag-security">SEC ALERT</span>';
+      }
+      if (ev.toolPinAlerts && ev.toolPinAlerts.length > 0) {
+        const hasRugPull = ev.toolPinAlerts.some((a) => a.alertType === 'rug_pull');
+        const hasPoison = ev.toolPinAlerts.some((a) => a.alertType === 'tool_poisoning');
+        const hasDrift = ev.toolPinAlerts.some((a) => a.alertType === 'schema_drift');
+        if (hasRugPull) alertTags += '<span class="badge-tag tag-rug-pull">RUG PULL</span>';
+        else if (hasPoison) alertTags += '<span class="badge-tag tag-poison">POISONED</span>';
+        else if (hasDrift) alertTags += '<span class="badge-tag tag-drift">SCHEMA DRIFT</span>';
+        else alertTags += '<span class="badge-tag tag-pin">PIN</span>';
+      }
+      if (ev.kvCacheAnalysis) {
+        const kv = ev.kvCacheAnalysis;
+        const pct = Math.round((kv.cacheHitRatio || 0) * 100);
+        if (kv.breakCause !== 'first_turn' && kv.breakCause !== 'clean_extension' && (kv.wastedTokensEst || 0) > 0) {
+          alertTags += `<span class="badge-tag tag-kv-break">KV BREAK ${pct}%</span>`;
+        } else {
+          alertTags += `<span class="badge-tag tag-kv-hit">KV ${pct}%</span>`;
+        }
+      }
+      if (ev.loopAlert) {
+        alertTags += '<span class="badge-tag tag-loop">LOOP</span>';
+      }
+      if (ev.isChaosInjected) {
+        alertTags += '<span class="badge-tag tag-chaos">CHAOS</span>';
+      }
+      if (ev.id && rootCauseByEventId.has(ev.id)) {
+        alertTags += '<span class="badge-tag tag-root-cause">ROOT CAUSE</span>';
+      } else if (ev.id && criticalPathIdSet.has(ev.id)) {
+        alertTags += '<span class="badge-tag tag-crit">CRIT PATH</span>';
+      }
+      return alertTags;
+    }
+
+    function populateEventCard(card, ev, idx) {
+      const onCrit = ev.id && criticalPathIdSet.has(ev.id);
+      card.id = `event-card-${idx}`;
+      card.dataset.idx = String(idx);
+      card.className = `event-card ${idx === selectedIndex ? 'active' : ''} ${ev.paused ? 'paused' : ''} ${onCrit ? 'on-critical-path' : ''}`;
+      card.onclick = () => selectEvent(idx);
+
+      const fillWidth = Math.min(100, Math.max(5, (ev.metrics?.totalEstimatedTokens || 10) / 20));
+      const alertTags = buildCardAlertTags(ev);
+      const durationLabel = typeof ev.durationMs === 'number' ? ` • ${Math.round(ev.durationMs)}ms` : '';
+
+      card.innerHTML = `
+        <div class="event-meta">
+          <div class="event-badges">
+            <span class="event-kind kind-${escapeAttr(ev.kind)}">${escapeHtml(String(ev.kind || 'event').toUpperCase())}</span>
+            ${alertTags}
+          </div>
+          <span style="white-space: nowrap;">${ev.metrics?.totalEstimatedTokens || 0} tk${durationLabel}</span>
+        </div>
+        <div class="event-title">${escapeHtml(maskText(ev.summary || 'Event'))}</div>
+        <div class="waterfall-bar">
+          <div class="waterfall-fill" style="width: ${fillWidth}%;"></div>
+        </div>
+      `;
+    }
+
+    function createEventCard(ev, idx) {
+      const card = document.createElement('div');
+      populateEventCard(card, ev, idx);
+      return card;
+    }
+
+    function updateEventCardInPlace(idx) {
+      const card = cardElementsByIndex.get(idx);
+      if (card && events[idx]) {
+        populateEventCard(card, events[idx], idx);
+      }
+    }
+
+    function appendEventCard(ev, idx) {
+      if (!matchesFilter(ev)) return;
+      const listEl = document.getElementById('events-list');
+      const emptyNote = listEl.querySelector('.empty-events-note');
+      if (emptyNote) emptyNote.remove();
+      const card = createEventCard(ev, idx);
+      cardElementsByIndex.set(idx, card);
+      listEl.appendChild(card);
     }
 
     function renderWaterfall() {
       const listEl = document.getElementById('events-list');
       listEl.innerHTML = '';
+      cardElementsByIndex = new Map();
 
-      const filtered = events.map((ev, idx) => ({ ev, idx })).filter(({ ev }) => {
-        if (activeFilterKind !== 'all' && ev.kind !== activeFilterKind) return false;
-        if (searchQuery) {
-          const matchStr = `${ev.summary} ${JSON.stringify(ev.payload || {})}`.toLowerCase();
-          if (!matchStr.includes(searchQuery)) return false;
-        }
-        return true;
-      });
+      const frag = document.createDocumentFragment();
+      let renderedCount = 0;
+      for (let idx = 0; idx < events.length; idx++) {
+        const ev = events[idx];
+        if (!matchesFilter(ev)) continue;
+        const card = createEventCard(ev, idx);
+        cardElementsByIndex.set(idx, card);
+        frag.appendChild(card);
+        renderedCount++;
+      }
 
-      filtered.forEach(({ ev, idx }) => {
-        const card = document.createElement('div');
-        card.className = `event-card ${idx === selectedIndex ? 'active' : ''} ${ev.paused ? 'paused' : ''}`;
-        card.onclick = () => selectEvent(idx);
+      if (renderedCount === 0) {
+        const note = document.createElement('div');
+        note.className = 'empty-events-note';
+        note.style.cssText = 'color: var(--text-muted); text-align: center; padding: 24px 12px; font-size: 0.82rem;';
+        note.textContent = events.length === 0 ? 'Waiting for agent events...' : 'No events match current filters.';
+        listEl.appendChild(note);
+        return;
+      }
 
-        const fillWidth = Math.min(100, Math.max(5, (ev.metrics?.totalEstimatedTokens || 10) / 20));
-
-        let alertTags = '';
-        if (ev.securityFindings && ev.securityFindings.length > 0) {
-          const hasInjection = ev.securityFindings.some(f => f.category === 'prompt_injection');
-          if (hasInjection) {
-            alertTags += `<span class="tag-injection">INJECTION</span>`;
-          } else {
-            alertTags += `<span class="tag-security">SEC ALERT</span>`;
-          }
-        }
-        if (ev.loopAlert) {
-          alertTags += `<span class="tag-loop">LOOP</span>`;
-        }
-        if (ev.isChaosInjected) {
-          alertTags += `<span class="tag-chaos">CHAOS</span>`;
-        }
-
-        card.innerHTML = `
-          <div class="event-meta">
-            <div>
-              <span class="event-kind kind-${ev.kind}">${ev.kind.toUpperCase()}</span>
-              ${alertTags}
-            </div>
-            <span>${ev.metrics?.totalEstimatedTokens || 0} tk</span>
-          </div>
-          <div class="event-title">${escapeHtml(maskText(ev.summary || 'Event'))}</div>
-          <div class="waterfall-bar">
-            <div class="waterfall-fill" style="width: ${fillWidth}%;"></div>
-          </div>
-        `;
-        listEl.appendChild(card);
-      });
+      listEl.appendChild(frag);
     }
 
     function selectEvent(idx) {
       if (idx < 0 || idx >= events.length) return;
+      const prevIdx = selectedIndex;
       selectedIndex = idx;
       const ev = events[idx];
+
+      if (prevIdx !== idx) {
+        const prevCard = cardElementsByIndex.get(prevIdx);
+        if (prevCard) prevCard.classList.remove('active');
+        const nextCard = cardElementsByIndex.get(idx);
+        if (nextCard) nextCard.classList.add('active');
+      }
+
+      const scrubber = document.getElementById('time-scrubber');
+      if (scrubber) scrubber.value = idx;
 
       document.getElementById('selected-step').textContent = `Step #${idx} (${ev.kind})`;
 
@@ -1016,7 +2058,7 @@
               <textarea class="code-edit" id="modify-payload-text">${escapeHtml(JSON.stringify(ev.payload?.arguments || ev.payload || {}, null, 2))}</textarea>
             </div>
             <div class="action-row">
-              <button class="btn btn-resume" onclick="resumeAction('continue')">▶ Approve & Run</button>
+              <button class="btn btn-resume" onclick="resumeAction('continue')">▶ Approve &amp; Run</button>
               <button class="btn btn-modify" onclick="resumeModifyAction()">✏️ Resume with Modified Args</button>
               <button class="btn btn-abort" onclick="resumeAction('abort')">⏹ Abort Action</button>
             </div>
@@ -1028,11 +2070,30 @@
         for (const f of ev.securityFindings) {
           html += `
             <div class="alert-card">
-              <b>🛡️ Security Warning [${f.severity.toUpperCase()}]:</b> ${escapeHtml(f.description)} (${escapeHtml(f.matchedPattern)})
+              <b>🛡️ Security Warning [${escapeHtml(String(f.severity || 'high').toUpperCase())}]:</b> ${escapeHtml(f.description)} (${escapeHtml(f.matchedPattern)})
               ${f.remediation ? `<div style="margin-top: 4px; color: #cbd5e1;">💡 ${escapeHtml(f.remediation)}</div>` : ''}
             </div>
           `;
         }
+      }
+
+      if (ev.toolPinAlerts && ev.toolPinAlerts.length > 0) {
+        html += '<div class="inspector-section" style="border-color: var(--accent-pink);"><div class="section-title" style="color: var(--accent-pink);">📌 MCP Tool-Pin &amp; Supply-Chain Alerts</div>';
+        for (const a of ev.toolPinAlerts) {
+          html += `
+            <div style="margin-bottom: 8px; font-size: 0.81rem;">
+              <div>
+                <span class="badge-tag ${a.alertType === 'rug_pull' ? 'tag-rug-pull' : a.alertType === 'tool_poisoning' ? 'tag-poison' : 'tag-drift'}">${escapeHtml(String(a.alertType).toUpperCase())}</span>
+                <b style="margin-left: 6px; color: var(--accent-cyan);">${escapeHtml(a.toolName)}</b>
+                <span style="color: var(--text-muted); margin-left: 6px;">[${escapeHtml(a.severity)}]</span>
+              </div>
+              <div style="margin-top: 4px; color: var(--text);">${escapeHtml(a.diffSummary)}</div>
+              ${a.previousHash ? `<div style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">Hash: ${escapeHtml(a.previousHash.slice(0, 12))}… → ${escapeHtml(String(a.currentHash || '').slice(0, 12))}…</div>` : ''}
+              ${a.evidence ? `<div style="font-family: var(--font-mono); font-size: 0.74rem; color: #fda4af; margin-top: 3px;">Evidence: ${escapeHtml(maskText(a.evidence))}</div>` : ''}
+            </div>
+          `;
+        }
+        html += '</div>';
       }
 
       if (ev.loopAlert) {
@@ -1043,25 +2104,85 @@
         `;
       }
 
+      if (ev.kvCacheAnalysis) {
+        const kv = ev.kvCacheAnalysis;
+        const pct = Math.max(0, Math.min(100, (kv.cacheHitRatio || 0) * 100));
+        html += `
+          <div class="inspector-section" style="border-color: ${kv.breakCause === 'clean_extension' || kv.breakCause === 'first_turn' ? 'var(--accent-green)' : 'var(--accent-orange)'};">
+            <div class="section-title">
+              <span>⚡ KV-Cache Prefix Attribution (Turn #${kv.turnIndex})</span>
+              <span class="badge-tag ${kv.breakCause === 'clean_extension' || kv.breakCause === 'first_turn' ? 'tag-kv-hit' : 'tag-kv-break'}">${escapeHtml(kv.breakCause)}</span>
+            </div>
+            <div class="kv-meter-track"><div class="kv-meter-fill" style="width: ${pct.toFixed(1)}%;"></div></div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 0.78rem;">
+              <span class="stat-pill">Hit Ratio: <b style="color: var(--accent-cyan);">${pct.toFixed(1)}%</b></span>
+              <span class="stat-pill">Matched: <b>${kv.prefixMatchTokensEst || 0} / ${kv.totalPromptTokensEst || 0} tk</b></span>
+              <span class="stat-pill">Wasted: <b style="color: var(--accent-orange);">${kv.wastedTokensEst || 0} tk ($${Number(kv.wastedCostUsdEst || 0).toFixed(5)})</b></span>
+              ${kv.breakOffsetChars !== undefined ? `<span class="stat-pill">Break Offset: <b>char ${kv.breakOffsetChars}</b></span>` : ''}
+            </div>
+            ${kv.breakSnippet ? `<pre class="json-view" style="margin-top: 8px; font-size: 0.74rem;">${escapeHtml(maskText(kv.breakSnippet))}</pre>` : ''}
+          </div>
+        `;
+      }
+
+      // Causal DAG Context for this event
+      const incoming = (causalDag.edges || []).filter((edge) => edge.toEventId === ev.id);
+      const outgoing = (causalDag.edges || []).filter((edge) => edge.fromEventId === ev.id);
+      const isCrit = ev.id && criticalPathIdSet.has(ev.id);
+      const rcInfo = ev.id ? rootCauseByEventId.get(ev.id) : null;
+      if (isCrit || rcInfo || incoming.length > 0 || outgoing.length > 0) {
+        const formatEdgeLinks = (edgesList, pickField, arrow) =>
+          edgesList.slice(0, 5).map((edge) => {
+            const targetId = edge[pickField];
+            const targetIdx = eventIndexById.get(targetId);
+            const label = targetIdx !== undefined ? `#${targetIdx}` : targetId.slice(0, 8);
+            const jump = targetIdx !== undefined ? `onclick="selectEvent(${targetIdx})"` : '';
+            return `<span class="dag-pill" ${jump}>${arrow} ${escapeHtml(label)} (${escapeHtml(edge.relation)})</span>`;
+          }).join('');
+
+        html += `
+          <div class="inspector-section">
+            <div class="section-title">
+              <span>🕸️ Causal DAG Context</span>
+              <span>
+                ${isCrit ? '<span class="badge-tag tag-crit">ON CRITICAL PATH</span>' : ''}
+                ${rcInfo ? `<span class="badge-tag tag-root-cause">ROOT CAUSE (${rcInfo.impactedCount} impacted)</span>` : ''}
+              </span>
+            </div>
+            <div class="dag-path-list">
+              ${formatEdgeLinks(incoming, 'fromEventId', '←')}
+              ${formatEdgeLinks(outgoing, 'toEventId', '→')}
+            </div>
+          </div>
+        `;
+      }
+
       const payloadStr = maskText(JSON.stringify(ev.payload, null, 2));
 
       html += `
-        <h3 style="font-size: 1rem; margin-bottom: 12px;">${escapeHtml(maskText(ev.summary))}</h3>
-        <div style="display: flex; gap: 8px; margin-bottom: 14px; font-size: 0.82rem; flex-wrap: wrap;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px;">
+          <h3 style="font-size: 1rem;">${escapeHtml(maskText(ev.summary))}</h3>
+          <button class="btn btn-branch" style="padding: 4px 9px; font-size: 0.74rem; white-space: nowrap;" onclick="forkFromStep(${idx})">🌿 Branch from Step</button>
+        </div>
+        <div style="display: flex; gap: 8px; margin-bottom: 14px; font-size: 0.8rem; flex-wrap: wrap;">
           <span class="stat-pill">Tokens: <b style="color: var(--accent-cyan);">${ev.metrics?.totalEstimatedTokens || 0}</b></span>
-          <span class="stat-pill">Source: <b>${ev.source}</b></span>
+          ${ev.metrics?.cacheReadTokens ? `<span class="stat-pill">Cached: <b style="color: var(--accent-green);">${ev.metrics.cacheReadTokens}</b></span>` : ''}
+          ${typeof ev.durationMs === 'number' ? `<span class="stat-pill">Duration: <b>${Math.round(ev.durationMs)}ms</b></span>` : ''}
+          <span class="stat-pill">Source: <b>${escapeHtml(ev.source)}</b></span>
+          ${ev.mcpMethod ? `<span class="stat-pill">MCP: <b>${escapeHtml(ev.mcpMethod)}</b></span>` : ''}
+          ${ev.rpcId !== undefined ? `<span class="stat-pill">RPC ID: <b>${escapeHtml(String(ev.rpcId))}</b></span>` : ''}
           <span class="stat-pill">Time: <b>${new Date(ev.timestamp).toLocaleTimeString()}</b></span>
         </div>
+        ${ev.traceId ? `<div style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted); margin-bottom: 10px;">traceId: ${escapeHtml(ev.traceId)} | spanId: ${escapeHtml(ev.spanId || '-')}${ev.parentEventId ? ` | parent: ${escapeHtml(ev.parentEventId)}` : ''}</div>` : ''}
         <div class="section-title">Event Payload:</div>
         <pre class="json-view">${escapeHtml(payloadStr)}</pre>
       `;
 
       contentEl.innerHTML = html;
-      renderWaterfall();
     }
 
     function resumeAction(action) {
-      fetch('/api/resume', {
+      apiFetch('/api/resume', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action })
@@ -1072,36 +2193,54 @@
       const txt = document.getElementById('modify-payload-text').value;
       try {
         const payload = JSON.parse(txt);
-        fetch('/api/resume', {
+        apiFetch('/api/resume', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'modify', payload })
         });
       } catch (err) {
-        alert('Invalid JSON in modified payload: ' + err.message);
+        showToast('Invalid JSON in modified payload: ' + err.message);
       }
     }
 
+    function downloadBlob(content, mimeType, filename) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
     function exportData(format) {
+      const sid = currentSession?.sessionId || 'session';
       if (format === 'markdown') {
         window.open('/api/export/markdown', '_blank');
       } else if (format === 'har') {
         window.open('/api/export/har', '_blank');
+      } else if (format === 'otlp') {
+        const query = isRedactionActive ? '?redact=true' : '';
+        apiFetch(`/api/otlp${query}`)
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.text();
+          })
+          .then((jsonText) => {
+            downloadBlob(jsonText, 'application/json', `agentwire-otlp-${sid}.json`);
+            showToast('Exported OpenTelemetry OTLP/JSON trace');
+          })
+          .catch((err) => showToast(`OTLP export failed: ${err.message}`));
       } else if (format === 'test') {
-        fetch('/api/export/test', {
+        apiFetch('/api/export/test', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ runner: 'node-test' })
         })
-        .then(r => r.text())
-        .then(script => {
-          const blob = new Blob([script], { type: 'text/javascript' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `reproduced-agent.test.js`;
-          a.click();
-        });
+          .then((r) => r.text())
+          .then((script) => {
+            downloadBlob(script, 'text/javascript', 'reproduced-agent.test.js');
+          });
       } else {
         window.open('/api/session', '_blank');
       }
@@ -1113,27 +2252,20 @@
 
     document.getElementById('btn-branch-current').onclick = () => {
       if (selectedIndex < 0) return;
-      fetch('/api/branch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stepIndex: selectedIndex, description: `Forked from step #${selectedIndex}` })
-      })
-      .then(res => res.json())
-      .then(data => {
-        if (data.ok) {
-          alert(`Created branch ${data.branch.branchId} from step #${selectedIndex}`);
-          events = events.slice(0, selectedIndex + 1);
-          renderAll();
-        }
-      });
+      forkFromStep(selectedIndex);
     };
 
     function escapeHtml(str) {
-      if (!str) return '';
+      if (str === null || str === undefined) return '';
       return String(str)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function escapeAttr(str) {
+      return escapeHtml(str).replace(/'/g, '&#39;');
     }
   </script>
 </body>

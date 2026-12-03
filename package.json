@@ -1,6 +1,6 @@
 {
   "name": "@shenald/agentwire",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "The Wireshark & Live Time-Travel Debugger for AI Agents & MCP Workflows",
   "keywords": [
     "ai-agents",
@@ -41,6 +41,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "watch": "tsc -w",
     "start": "node ./bin/agentwire.js",
     "test": "node --test",

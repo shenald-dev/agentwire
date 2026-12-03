@@ -20,7 +20,16 @@ export type EventKind =
   | 'ssrf_alert'
   | 'chaos_fault'
   | 'eval_score'
-  | 'error';
+  | 'error'
+  | 'mcp_initialize'
+  | 'tool_list'
+  | 'tool_poisoning'
+  | 'rug_pull'
+  | 'elicitation_request'
+  | 'sampling_request'
+  | 'task_update'
+  | 'kv_cache_break'
+  | 'replay_result';
 
 export interface WireTokenMetrics {
   totalEstimatedTokens: number;
@@ -32,6 +41,91 @@ export interface WireTokenMetrics {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   reasoningTokens?: number;
+}
+
+export interface UsageMetrics {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  provider?: string;
+}
+
+export interface ToolPinRecord {
+  toolName: string;
+  sha256: string;
+  description: string;
+  inputSchemaJson: string;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  sourceServer?: string;
+}
+
+export interface ToolPinAlert {
+  toolName: string;
+  alertType: 'tool_poisoning' | 'rug_pull' | 'schema_drift' | 'new_tool' | 'removed_tool';
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  previousHash?: string;
+  currentHash: string;
+  diffSummary: string;
+  evidence?: string;
+}
+
+export interface KvCacheAnalysis {
+  turnIndex: number;
+  prefixMatchChars: number;
+  prefixMatchTokensEst: number;
+  totalPromptTokensEst: number;
+  cacheHitRatio: number;
+  breakOffsetChars?: number;
+  breakCause:
+    | 'first_turn'
+    | 'clean_extension'
+    | 'timestamp_or_nonce_drift'
+    | 'tool_order_drift'
+    | 'system_prompt_mutation'
+    | 'history_rewrite';
+  breakSnippet?: string;
+  wastedTokensEst: number;
+  wastedCostUsdEst: number;
+}
+
+export interface CausalEdge {
+  fromEventId: string;
+  toEventId: string;
+  relation: 'rpc_pair' | 'tool_provenance' | 'temporal_next' | 'caused_error' | 'branch_fork';
+  latencyMs?: number;
+}
+
+export interface CausalGraph {
+  edges: CausalEdge[];
+  criticalPathIds: string[];
+  criticalPathMs: number;
+  rootCauses: Array<{ eventId: string; summary: string; impactedCount: number }>;
+}
+
+export interface ReplayStepResult {
+  stepIndex: number;
+  toolName: string;
+  rpcId: string | number;
+  status: 'match' | 'schema_drift' | 'value_diff' | 'error' | 'timeout';
+  baselineDurationMs: number;
+  replayDurationMs: number;
+  diffSummary?: string;
+  baselinePreview?: string;
+  replayPreview?: string;
+}
+
+export interface ReplayReport {
+  target: string;
+  totalSteps: number;
+  matched: number;
+  drifted: number;
+  errors: number;
+  p50LatencyDeltaMs: number;
+  results: ReplayStepResult[];
 }
 
 export interface ChaosRule {
@@ -86,6 +180,17 @@ export interface WireEvent {
   loopAlert?: LoopAlert;
   isMocked?: boolean;
   isChaosInjected?: boolean;
+  traceId?: string;
+  spanId?: string;
+  parentEventId?: string;
+  rpcId?: string | number;
+  mcpMethod?: string;
+  mcpProtocolVersion?: string;
+  mcpSessionId?: string;
+  branchId?: string;
+  kvCacheAnalysis?: KvCacheAnalysis;
+  toolPinAlerts?: ToolPinAlert[];
+  audited?: boolean;
 }
 
 export interface BreakpointRule {
@@ -102,7 +207,11 @@ export interface BreakpointRule {
     | 'prompt_injection'
     | 'ssrf_attempt'
     | 'infinite_loop'
-    | 'custom_filter';
+    | 'custom_filter'
+    | 'tool_poisoning'
+    | 'rug_pull'
+    | 'elicitation_harvest'
+    | 'kv_cache_break';
   pattern: string; // e.g. "bash", "execute_command", "rm -rf", or number string
   action: 'pause' | 'alert' | 'block';
   description?: string;
@@ -121,6 +230,8 @@ export interface TimeTravelBranch {
   parentStepIndex: number;
   createdAt: number;
   description: string;
+  parentBranchId?: string;
+  eventsSnapshot?: WireEvent[];
 }
 
 export interface SerializedSession {
@@ -137,10 +248,15 @@ export interface SerializedSession {
   chaosRules?: ChaosRule[];
   costEvaluation?: CostEvaluation;
   evaluation?: TrajectoryEvaluation;
+  activeBranchId?: string;
+  causalGraph?: CausalGraph;
+  mcpProtocolVersion?: string;
+  mcpSessionId?: string;
 }
 
 export interface AgentwireOptions {
   port?: number;
+  host?: string;
   webUi?: boolean;
   quiet?: boolean;
   exportPath?: string;
@@ -150,4 +266,10 @@ export interface AgentwireOptions {
   chaosRules?: ChaosRule[];
   stepMode?: boolean;
   modelKey?: string;
+  pinFile?: string;
+  strictPins?: boolean;
+  authToken?: string;
+  maxBodyBytes?: number;
+  upstreamTimeoutMs?: number;
+  otlpEndpoint?: string;
 }

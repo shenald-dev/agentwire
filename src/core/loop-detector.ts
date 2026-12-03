@@ -1,22 +1,34 @@
 /**
  * agentwire - Advanced Loop & Oscillation Detector
- * Identifies repetitive tool calls, cyclical agent hallucinations, error thrashing, and infinite loops
+ * Identifies repetitive tool calls, cyclical agent hallucinations, error thrashing,
+ * fuzzy/parametric loops, and infinite loops
  */
 
 import { createHash } from 'node:crypto';
 import { WireEvent } from '../types.js';
 
 export interface LoopAlert {
-  type: 'identical_repeat' | 'cyclical_oscillation' | 'error_thrashing';
+  type: 'identical_repeat' | 'cyclical_oscillation' | 'error_thrashing' | 'fuzzy_repeat' | 'parametric_loop';
   toolName: string;
   repeatCount: number;
   message: string;
   cycleSequence?: string[];
   cyclePeriod?: number;
+  similarity?: number;
+}
+
+interface HistoryEntry {
+  hash: string;
+  toolName: string;
+  argsStr: string;
+  kvPairs: Set<string>;
+  paramKeys: Set<string>;
+  numericParams: Map<string, number>;
+  isError?: boolean;
 }
 
 export class LoopDetector {
-  private history: Array<{ hash: string; toolName: string; argsStr: string; isError?: boolean }> = [];
+  private history: HistoryEntry[] = [];
   private maxHistory: number;
   private repeatThreshold: number;
   private consecutiveErrors = 0;
@@ -45,6 +57,83 @@ export class LoopDetector {
     } finally {
       seen.delete(obj);
     }
+  }
+
+  private static extractFeatures(
+    canonicalArgs: any
+  ): { kvPairs: Set<string>; paramKeys: Set<string>; numericParams: Map<string, number> } {
+    const kvPairs = new Set<string>();
+    const paramKeys = new Set<string>();
+    const numericParams = new Map<string, number>();
+
+    const walk = (val: any, prefix: string): void => {
+      if (val === null || val === undefined || typeof val !== 'object') {
+        const key = prefix || '$';
+        paramKeys.add(key);
+        kvPairs.add(`${key}=${JSON.stringify(val)}`);
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          numericParams.set(key, val);
+        } else if (typeof val === 'string' && /^-?\d+(?:\.\d+)?$/.test(val.trim())) {
+          const parsed = Number(val.trim());
+          if (Number.isFinite(parsed)) {
+            numericParams.set(key, parsed);
+          }
+        }
+        return;
+      }
+
+      if (val instanceof Date) {
+        const key = prefix || '$';
+        paramKeys.add(key);
+        kvPairs.add(`${key}=${val.toISOString()}`);
+        return;
+      }
+
+      if (val instanceof RegExp || (typeof Buffer !== 'undefined' && Buffer.isBuffer(val))) {
+        const key = prefix || '$';
+        paramKeys.add(key);
+        kvPairs.add(`${key}=${String(val)}`);
+        return;
+      }
+
+      if (Array.isArray(val)) {
+        if (val.length === 0 && prefix) {
+          paramKeys.add(prefix);
+          kvPairs.add(`${prefix}=[]`);
+          return;
+        }
+        for (let i = 0; i < val.length; i++) {
+          walk(val[i], `${prefix}[${i}]`);
+        }
+        return;
+      }
+
+      const keys = Object.keys(val);
+      if (keys.length === 0 && prefix) {
+        paramKeys.add(prefix);
+        kvPairs.add(`${prefix}={}`);
+        return;
+      }
+      for (const k of keys) {
+        const nextPrefix = prefix ? `${prefix}.${k}` : k;
+        walk(val[k], nextPrefix);
+      }
+    };
+
+    walk(canonicalArgs, '');
+    return { kvPairs, paramKeys, numericParams };
+  }
+
+  private static jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+    if (a.size === 0 && b.size === 0) return 1;
+    if (a.size === 0 || b.size === 0) return 0;
+    let intersection = 0;
+    const [smaller, larger] = a.size <= b.size ? [a, b] : [b, a];
+    for (const item of smaller) {
+      if (larger.has(item)) intersection++;
+    }
+    const union = a.size + b.size - intersection;
+    return union === 0 ? 1 : intersection / union;
   }
 
   /**
@@ -80,10 +169,12 @@ export class LoopDetector {
 
     const toolName = event.payload?.tool || event.payload?.name || 'unknown';
     const args = event.payload?.arguments || event.payload?.args || {};
-    const argsStr = JSON.stringify(LoopDetector.canonicalize(args));
+    const canonicalArgs = LoopDetector.canonicalize(args);
+    const argsStr = JSON.stringify(canonicalArgs);
     const hash = createHash('sha256').update(`${toolName}:${argsStr}`).digest('hex').slice(0, 12);
+    const { kvPairs, paramKeys, numericParams } = LoopDetector.extractFeatures(canonicalArgs);
 
-    this.history.push({ hash, toolName, argsStr });
+    this.history.push({ hash, toolName, argsStr, kvPairs, paramKeys, numericParams });
     if (this.history.length > this.maxHistory) {
       this.history.shift();
     }
@@ -173,6 +264,83 @@ export class LoopDetector {
           cycleSequence: seq,
           message: `Agent is oscillating in a 4-step cycle: [${seq.join(' ➔ ')}]`
         };
+      }
+    }
+
+    // Check 3: Fuzzy / Parametric loops across consecutive calls to the same tool
+    let sameToolCount = 0;
+    for (let i = len - 1; i >= 0; i--) {
+      if (h[i].toolName === toolName) {
+        sameToolCount++;
+      } else {
+        break;
+      }
+    }
+
+    if (sameToolCount >= this.repeatThreshold) {
+      const fuzzyWindow = h.slice(len - this.repeatThreshold);
+      let minSimilarity = 1;
+      let allSimilar = true;
+      for (let i = 1; i < fuzzyWindow.length; i++) {
+        const sim = LoopDetector.jaccardSimilarity(fuzzyWindow[i - 1].kvPairs, fuzzyWindow[i].kvPairs);
+        if (sim < 0.75) {
+          allSimilar = false;
+          break;
+        }
+        if (sim < minSimilarity) minSimilarity = sim;
+      }
+
+      if (allSimilar) {
+        return {
+          type: 'fuzzy_repeat',
+          toolName,
+          repeatCount: sameToolCount,
+          cyclePeriod: 1,
+          similarity: Number(minSimilarity.toFixed(3)),
+          message: `Agent is in a fuzzy loop: called '${toolName}' ${sameToolCount} consecutive times with >=75% argument similarity`
+        };
+      }
+    }
+
+    const monoThreshold = Math.max(3, this.repeatThreshold);
+    if (sameToolCount >= monoThreshold) {
+      const monoWindow = h.slice(len - monoThreshold);
+      const baseKeys = monoWindow[0].paramKeys;
+      const keysCompatible = monoWindow.every(
+        (entry) => LoopDetector.jaccardSimilarity(baseKeys, entry.paramKeys) >= 0.5
+      );
+
+      if (keysCompatible) {
+        for (const [paramKey] of monoWindow[0].numericParams.entries()) {
+          const vals: number[] = [];
+          let presentInAll = true;
+          for (const entry of monoWindow) {
+            const v = entry.numericParams.get(paramKey);
+            if (v === undefined) {
+              presentInAll = false;
+              break;
+            }
+            vals.push(v);
+          }
+          if (!presentInAll) continue;
+
+          let strictlyInc = true;
+          let strictlyDec = true;
+          for (let i = 1; i < vals.length; i++) {
+            if (vals[i] <= vals[i - 1]) strictlyInc = false;
+            if (vals[i] >= vals[i - 1]) strictlyDec = false;
+          }
+
+          if (strictlyInc || strictlyDec) {
+            return {
+              type: 'parametric_loop',
+              toolName,
+              repeatCount: sameToolCount,
+              cyclePeriod: 1,
+              message: `Agent is in a parametric loop: '${toolName}' parameter '${paramKey}' progressed monotonically (${vals.join(' -> ')}) across ${sameToolCount} consecutive calls`
+            };
+          }
+        }
       }
     }
 

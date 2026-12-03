@@ -12,9 +12,9 @@ export function exportToMarkdown(session: SerializedSession, modelKey = 'default
   const evaluation = TrajectoryEvaluator.evaluate(session);
   const events = session.events || [];
 
-  // Collect all security findings across events
+  // Collect all security findings across events (skip re-auditing already-audited events)
   const allFindings = events.flatMap((ev) => {
-    const findings = ev.securityFindings || SecurityAuditor.audit(ev.payload);
+    const findings = ev.securityFindings ?? (ev.audited ? [] : SecurityAuditor.audit(ev.payload));
     return findings.map((f) => ({ ...f, step: ev.stepIndex, summary: ev.summary }));
   });
 
@@ -22,6 +22,17 @@ export function exportToMarkdown(session: SerializedSession, modelKey = 'default
   const errors = events.filter((e) => e.kind === 'error');
   const pauses = events.filter((e) => e.kind === 'breakpoint_hit');
   const loops = events.filter((e) => e.loopAlert !== undefined && e.loopAlert !== null);
+  const pinAlerts = events.flatMap((ev) =>
+    (ev.toolPinAlerts || []).map((alert) => ({ ...alert, step: ev.stepIndex }))
+  );
+  const kvBreaks = events.filter(
+    (ev) =>
+      ev.kvCacheAnalysis &&
+      (ev.kind === 'kv_cache_break' ||
+        (ev.kvCacheAnalysis.breakCause !== 'first_turn' &&
+          ev.kvCacheAnalysis.breakCause !== 'clean_extension'))
+  );
+  const rootCauses = session.causalGraph?.rootCauses || [];
 
   let md = `# ⚡ agentwire Trajectory Diagnostic Report\n\n`;
 
@@ -76,6 +87,45 @@ export function exportToMarkdown(session: SerializedSession, modelKey = 'default
     for (const l of loops) {
       const alert = l.loopAlert!;
       md += `| #${l.stepIndex} | \`${alert.type}\` | \`${alert.toolName}\` | ${alert.message} |\n`;
+    }
+    md += `\n`;
+  }
+
+  // MCP Tool-Pin & Rug-Pull Alerts
+  if (pinAlerts.length > 0) {
+    md += `## 📌 MCP Tool-Pin & Rug-Pull Alerts\n\n`;
+    md += `| Step | Severity | Alert Type | Tool | Summary |\n`;
+    md += `| :--- | :--- | :--- | :--- | :--- |\n`;
+    for (const alert of pinAlerts) {
+      md += `| #${alert.step} | **${alert.severity.toUpperCase()}** | \`${alert.alertType}\` | \`${alert.toolName}\` | ${alert.diffSummary.replace(/\|/g, '\\|')} |\n`;
+    }
+    md += `\n`;
+  }
+
+  // KV-Cache Prefix Breaks
+  if (kvBreaks.length > 0) {
+    md += `## 🧠 KV-Cache Prefix Breaks\n\n`;
+    md += `| Step | Turn | Break Cause | Hit Ratio | Wasted Tokens | Wasted Cost |\n`;
+    md += `| :--- | :--- | :--- | :--- | :--- | :--- |\n`;
+    for (const ev of kvBreaks) {
+      const kv = ev.kvCacheAnalysis!;
+      const hitPct = `${(kv.cacheHitRatio * 100).toFixed(1)}%`;
+      const costStr = `$${kv.wastedCostUsdEst.toFixed(4)}`;
+      md += `| #${ev.stepIndex} | ${kv.turnIndex} | \`${kv.breakCause}\` | ${hitPct} | ~${kv.wastedTokensEst.toLocaleString()} | ${costStr} |\n`;
+    }
+    md += `\n`;
+  }
+
+  // Causal DAG Root Causes
+  if (rootCauses.length > 0) {
+    md += `## 🕸️ Causal DAG Root Causes\n\n`;
+    if (typeof session.causalGraph?.criticalPathMs === 'number') {
+      md += `> **Critical Path Latency:** ${session.causalGraph.criticalPathMs} ms\n\n`;
+    }
+    md += `| Event ID | Impacted Steps | Root Cause Summary |\n`;
+    md += `| :--- | :--- | :--- |\n`;
+    for (const rc of rootCauses) {
+      md += `| \`${rc.eventId}\` | ${rc.impactedCount} | ${rc.summary.replace(/\|/g, '\\|')} |\n`;
     }
     md += `\n`;
   }

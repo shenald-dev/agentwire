@@ -7,6 +7,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { ChaosRule } from '../types.js';
+import { SafeRegexCache, SecurityAuditor } from './security.js';
 
 export interface ChaosEvaluationResult {
   shouldIntercept: boolean;
@@ -19,6 +20,7 @@ export interface ChaosEvaluationResult {
 export class ChaosEngine extends EventEmitter {
   private rules: Map<string, ChaosRule> = new Map();
   private callCounts: Map<string, number> = new Map();
+  private regexCache = new SafeRegexCache(256, 512);
 
   constructor(initialRules: ChaosRule[] = []) {
     super();
@@ -50,6 +52,7 @@ export class ChaosEngine extends EventEmitter {
   public clear(): void {
     this.rules.clear();
     this.callCounts.clear();
+    this.regexCache.clear();
   }
 
   /**
@@ -57,7 +60,7 @@ export class ChaosEngine extends EventEmitter {
    * If a rule matches and fires, applies artificial delay or returns simulated errors.
    */
   public async evaluate(toolName: string, args: any): Promise<ChaosEvaluationResult> {
-    const argsStr = JSON.stringify(args || {});
+    const argsStr = SecurityAuditor.safeStringify(args || {});
     let accumulatedDelayMs = 0;
     let lastDelayRule: ChaosRule | undefined;
 
@@ -69,14 +72,9 @@ export class ChaosEngine extends EventEmitter {
         continue;
       }
 
-      // 2. Argument regex pattern match
-      if (rule.pattern) {
-        try {
-          const reg = new RegExp(rule.pattern, 'i');
-          if (!reg.test(argsStr)) continue;
-        } catch {
-          continue;
-        }
+      // 2. Argument regex pattern match (bounded LRU cache + ReDoS/invalid fallback)
+      if (rule.pattern && !this.regexCache.test(rule.pattern, argsStr, 'i')) {
+        continue;
       }
 
       // 3. Probability check

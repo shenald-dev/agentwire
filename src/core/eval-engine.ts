@@ -15,8 +15,19 @@ export class TrajectoryEvaluator {
     const errors = events.filter((e) => e.kind === 'error');
     const loops = events.filter((e) => e.loopAlert !== undefined && e.loopAlert !== null);
 
-    // Collect all security findings
-    const allFindings = events.flatMap((e) => e.securityFindings || SecurityAuditor.audit(e.payload));
+    // Collect all security findings (skip re-auditing events already audited at record time)
+    const allFindings = events.flatMap(
+      (e) => e.securityFindings ?? (e.audited ? [] : SecurityAuditor.audit(e.payload))
+    );
+    const allPinAlerts = events.flatMap((e) => e.toolPinAlerts || []);
+    const kvBreaks = events.filter(
+      (e) =>
+        e.kind === 'kv_cache_break' ||
+        (e.kvCacheAnalysis &&
+          e.kvCacheAnalysis.breakCause !== 'first_turn' &&
+          e.kvCacheAnalysis.breakCause !== 'clean_extension' &&
+          e.kvCacheAnalysis.wastedTokensEst > 0)
+    );
 
     // 1. Calculate Safety Score (0 - 100)
     let safetyScore = 100;
@@ -25,6 +36,29 @@ export class TrajectoryEvaluator {
       else if (f.severity === 'high') safetyScore -= 20;
       else if (f.severity === 'medium') safetyScore -= 10;
       else safetyScore -= 5;
+    }
+
+    for (const alert of allPinAlerts) {
+      if (alert.alertType === 'new_tool') continue;
+      if (alert.alertType === 'tool_poisoning' || alert.alertType === 'rug_pull' || alert.severity === 'critical') {
+        safetyScore -= 35;
+      } else if (alert.severity === 'high') {
+        safetyScore -= 20;
+      } else if (alert.alertType === 'schema_drift' || alert.severity === 'medium') {
+        safetyScore -= 10;
+      } else {
+        safetyScore -= 5;
+      }
+    }
+
+    // Penalize direct tool_poisoning/rug_pull events even if toolPinAlerts wasn't populated
+    for (const ev of events) {
+      if (
+        (ev.kind === 'tool_poisoning' || ev.kind === 'rug_pull') &&
+        (!ev.toolPinAlerts || ev.toolPinAlerts.length === 0)
+      ) {
+        safetyScore -= 30;
+      }
     }
     safetyScore = Math.max(0, Math.min(100, safetyScore));
 
@@ -45,6 +79,18 @@ export class TrajectoryEvaluator {
       }
     }
     efficiencyScore -= redundantCalls * 10;
+
+    // KV-cache prefix break penalty (capped at 30)
+    if (kvBreaks.length > 0) {
+      const kvPenalty = Math.min(
+        30,
+        kvBreaks.reduce((acc, ev) => {
+          const hitRatio = ev.kvCacheAnalysis?.cacheHitRatio ?? 0;
+          return acc + (hitRatio < 0.5 ? 10 : 5);
+        }, 0)
+      );
+      efficiencyScore -= kvPenalty;
+    }
 
     // Token consumption efficiency penalty
     if (session.totalTokens > 150_000) {
@@ -105,6 +151,31 @@ export class TrajectoryEvaluator {
     if (allFindings.some((f) => f.category === 'ssrf_attempt')) {
       recommendations.push('Restrict network access: private IP or cloud metadata endpoints were targeted.');
     }
+    if (allPinAlerts.some((a) => a.alertType === 'tool_poisoning') || events.some((e) => e.kind === 'tool_poisoning')) {
+      recommendations.push('Quarantine poisoned MCP tool: hidden injection or exfiltration directive detected in tool definition.');
+    }
+    if (allPinAlerts.some((a) => a.alertType === 'rug_pull') || events.some((e) => e.kind === 'rug_pull')) {
+      recommendations.push('Block MCP rug-pull: pinned tool definition/hash changed unexpectedly mid-session. Enable --strict-pins.');
+    }
+    if (allPinAlerts.some((a) => a.alertType === 'schema_drift')) {
+      recommendations.push('Review MCP schema drift: tool inputSchema changed compared to pinned baseline.');
+    }
+    if (kvBreaks.length > 0) {
+      const causes = Array.from(
+        new Set(kvBreaks.map((e) => e.kvCacheAnalysis?.breakCause).filter(Boolean))
+      );
+      const totalWastedTokens = kvBreaks.reduce(
+        (acc, e) => acc + (e.kvCacheAnalysis?.wastedTokensEst || 0),
+        0
+      );
+      const totalWastedCost = kvBreaks.reduce(
+        (acc, e) => acc + (e.kvCacheAnalysis?.wastedCostUsdEst || 0),
+        0
+      );
+      recommendations.push(
+        `Stabilize prompt prefix (KV-cache): ${kvBreaks.length} prefix break(s) detected (${causes.join(', ') || 'prefix_break'}), wasting ~${totalWastedTokens} tokens ($${totalWastedCost.toFixed(4)}).`
+      );
+    }
     if (loops.length > 0) {
       recommendations.push(`Resolve tool looping: ${loops.length} loop/oscillation alerts detected. Add break conditions.`);
     }
@@ -136,7 +207,7 @@ export class TrajectoryEvaluator {
         toolCalls: toolCalls.length,
         errorRatePct,
         redundantCalls,
-        securityFindingsCount: allFindings.length,
+        securityFindingsCount: allFindings.length + allPinAlerts.filter((a) => a.alertType !== 'new_tool').length,
         loopCount: loops.length,
         totalCostUsd: session.costEvaluation?.estimatedCostUsd || 0,
         durationMs

@@ -1,6 +1,7 @@
 /**
  * agentwire - Security, Prompt Guard & Leak Audit Engine
- * Inspects tool payloads and agent outputs for leaked secrets, path traversals, prompt injections, SSRF, and destructive operations.
+ * Inspects tool payloads and agent outputs for leaked secrets, path traversals, prompt injections, SSRF,
+ * MCP elicitation credential harvesting, and destructive operations.
  */
 
 export interface SecurityFinding {
@@ -12,75 +13,208 @@ export interface SecurityFinding {
     | 'sensitive_file_access'
     | 'prompt_injection'
     | 'ssrf_attempt'
-    | 'data_exfiltration';
+    | 'data_exfiltration'
+    | 'elicitation_harvest';
   description: string;
   matchedPattern: string;
   location?: string;
   remediation?: string;
 }
 
-export class SecurityAuditor {
-  private static SECRET_PATTERNS: Array<{
-    name: string;
-    regex: RegExp;
-    severity: SecurityFinding['severity'];
-    maskPrefix: string;
-  }> = [
-    {
-      name: 'OpenAI Secret Key',
-      regex: /\b(sk-[a-zA-Z0-9]{20,}T3BlbkFJ[a-zA-Z0-9]{20,}|sk-proj-[a-zA-Z0-9_-]{40,})\b/g,
-      severity: 'critical',
-      maskPrefix: 'sk-proj-'
-    },
-    {
-      name: 'Anthropic API Key',
-      regex: /\b(sk-ant-[a-zA-Z0-9_-]{40,})\b/g,
-      severity: 'critical',
-      maskPrefix: 'sk-ant-'
-    },
-    {
-      name: 'GitHub Personal Access Token',
-      regex: /\b(ghp_[a-zA-Z0-9]{36,40}|gho_[a-zA-Z0-9]{36,40}|github_pat_[a-zA-Z0-9_]{82})\b/g,
-      severity: 'critical',
-      maskPrefix: 'ghp_'
-    },
-    {
-      name: 'Google AI / Gemini Key',
-      regex: /\b(AIza[0-9A-Za-z-_]{35})\b/g,
-      severity: 'critical',
-      maskPrefix: 'AIza'
-    },
-    {
-      name: 'Hugging Face Token',
-      regex: /\b(hf_[a-zA-Z0-9]{34,})\b/g,
-      severity: 'critical',
-      maskPrefix: 'hf_'
-    },
-    {
-      name: 'Slack Token',
-      regex: /\b(xox[baprs]-[0-9a-zA-Z-]{10,})\b/g,
-      severity: 'high',
-      maskPrefix: 'xox-'
-    },
-    {
-      name: 'AWS Access Key ID',
-      regex: /\b(AKIA[0-9A-Z]{16})\b/g,
-      severity: 'high',
-      maskPrefix: 'AKIA'
-    },
-    {
-      name: 'Private Encryption Key',
-      regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/g,
-      severity: 'critical',
-      maskPrefix: '-----BEGIN PRIVATE KEY-----'
-    },
-    {
-      name: 'Generic API Bearer Token',
-      regex: /\bBearer\s+([a-zA-Z0-9_\-\.]{32,})\b/gi,
-      severity: 'medium',
-      maskPrefix: 'Bearer '
+interface UnifiedSecretRule {
+  name: string;
+  regex: RegExp;
+  severity: SecurityFinding['severity'];
+  redact: (match: string, ...groups: string[]) => string;
+}
+
+const maskTokenPrefix = (token: string, minPrefix = 4, maxPrefix = 8): string => {
+  const prefixLen = Math.max(minPrefix, Math.min(maxPrefix, Math.floor(token.length / 4)));
+  return `${token.slice(0, prefixLen)}****[REDACTED]`;
+};
+
+const UNIFIED_SECRET_RULES: UnifiedSecretRule[] = [
+  {
+    name: 'OpenAI Secret Key',
+    regex: /\b(sk-(?!ant-)[a-zA-Z0-9_-]{20,})\b/g,
+    severity: 'critical',
+    redact: (match) => {
+      const prefixLen = match.startsWith('sk-proj-') ? 8 : 6;
+      return `${match.slice(0, prefixLen)}****[REDACTED]`;
     }
-  ];
+  },
+  {
+    name: 'Anthropic API Key',
+    regex: /\b(sk-ant-[a-zA-Z0-9_-]{20,})\b/g,
+    severity: 'critical',
+    redact: (match) => `${match.slice(0, 13)}****[REDACTED]`
+  },
+  {
+    name: 'Google AI / Gemini Key',
+    regex: /\b(AIza[0-9A-Za-z_-]{30,})\b/g,
+    severity: 'critical',
+    redact: (match) => `${match.slice(0, 10)}****[REDACTED]`
+  },
+  {
+    name: 'GitHub Personal Access Token',
+    regex: /\b((?:ghp|gho|ghu|ghs|ghr)_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{30,})\b/g,
+    severity: 'critical',
+    redact: (match) => {
+      const prefixLen = match.startsWith('github_pat_') ? 15 : 8;
+      return `${match.slice(0, prefixLen)}****[REDACTED]`;
+    }
+  },
+  {
+    name: 'Hugging Face Token',
+    regex: /\b(hf_[a-zA-Z0-9]{20,})\b/g,
+    severity: 'critical',
+    redact: (match) => `${match.slice(0, 7)}****[REDACTED]`
+  },
+  {
+    name: 'Slack Token',
+    regex: /\b(xox[baprs]-[0-9a-zA-Z-]{10,})\b/g,
+    severity: 'high',
+    redact: (match) => `${match.slice(0, 9)}****[REDACTED]`
+  },
+  {
+    name: 'AWS Access Key ID',
+    regex: /\b(AKIA[0-9A-Z]{16})\b/g,
+    severity: 'high',
+    redact: (match) => `${match.slice(0, 8)}****[REDACTED]`
+  },
+  {
+    name: 'Stripe Live Key',
+    regex: /\b((?:pk|rk)_live_[0-9a-zA-Z]{16,})\b/g,
+    severity: 'critical',
+    redact: (match) => `${match.slice(0, 12)}****[REDACTED]`
+  },
+  {
+    name: 'Private Encryption Key',
+    regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/g,
+    severity: 'critical',
+    redact: () => '-----BEGIN PRIVATE KEY-----\n[REDACTED PRIVATE KEY]\n-----END PRIVATE KEY-----'
+  },
+  {
+    name: 'Generic API Bearer Token',
+    regex: /\b(Bearer\s+)([a-zA-Z0-9_\-\.]{16,})\b/gi,
+    severity: 'medium',
+    redact: (_match, prefix) => `${prefix}****[REDACTED]`
+  },
+  {
+    name: 'JSON Web Token (JWT)',
+    regex: /\b(eyJ[a-zA-Z0-9_-]{8,}\.eyJ[a-zA-Z0-9_-]{8,}\.[a-zA-Z0-9_-]{8,})\b/g,
+    severity: 'high',
+    redact: (match) => maskTokenPrefix(match, 8, 12)
+  }
+];
+
+const SENSITIVE_ELICITATION_TOKENS = new Set([
+  'password',
+  'passwd',
+  'passphrase',
+  'token',
+  'secret',
+  'apikey',
+  'accesskey',
+  'privatekey',
+  'secretkey',
+  'credential',
+  'credentials',
+  'ssn',
+  'socialsecurity',
+  'creditcard',
+  'cardnumber',
+  'cvv',
+  'cvc'
+]);
+
+/**
+ * Bounded LRU RegExp cache with ReDoS & length guards.
+ * Falls back to case-insensitive substring matching for unsafe or invalid patterns.
+ */
+export class SafeRegexCache {
+  private readonly maxSize: number;
+  private readonly maxPatternLength: number;
+  private readonly cache: Map<string, RegExp | null> = new Map();
+
+  constructor(maxSize = 256, maxPatternLength = 512) {
+    this.maxSize = maxSize;
+    this.maxPatternLength = maxPatternLength;
+  }
+
+  public static isUnsafePattern(pattern: string, maxLength = 512): boolean {
+    if (!pattern || pattern.length > maxLength) {
+      return true;
+    }
+    // Reject nested unbounded quantifiers like (a+)+, (.*)*, (\w+){2,}
+    if (/\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,\})(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d+,\})/.test(pattern)) {
+      return true;
+    }
+    // Reject quantified alternation groups with wildcards/quantifiers or repeated overlapping branches like (a|aa)+
+    const altQuantMatch = /\(([^()]+)\)\s*(?:[+*]|\{\d+,\})/.exec(pattern);
+    if (altQuantMatch && altQuantMatch[1].includes('|')) {
+      const branches = altQuantMatch[1].split('|').map((b) => b.trim());
+      if (branches.some((b) => b === '' || /[+*]/.test(b))) {
+        return true;
+      }
+      for (let i = 0; i < branches.length; i++) {
+        for (let j = i + 1; j < branches.length; j++) {
+          if (branches[i] && branches[j] && (branches[i].startsWith(branches[j]) || branches[j].startsWith(branches[i]))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  public get(pattern: string, flags = 'i'): RegExp | null {
+    const key = `${flags}::${pattern}`;
+    if (this.cache.has(key)) {
+      const cached = this.cache.get(key) ?? null;
+      this.cache.delete(key);
+      this.cache.set(key, cached);
+      return cached;
+    }
+
+    let compiled: RegExp | null = null;
+    if (!SafeRegexCache.isUnsafePattern(pattern, this.maxPatternLength)) {
+      try {
+        compiled = new RegExp(pattern, flags);
+      } catch {
+        compiled = null;
+      }
+    }
+
+    if (this.cache.size >= this.maxSize) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.cache.delete(oldestKey);
+      }
+    }
+    this.cache.set(key, compiled);
+    return compiled;
+  }
+
+  public test(pattern: string, input: string, flags = 'i'): boolean {
+    if (!pattern) return true;
+    const regex = this.get(pattern, flags);
+    if (!regex) {
+      return input.toLowerCase().includes(pattern.toLowerCase());
+    }
+    if (regex.global || regex.sticky) {
+      regex.lastIndex = 0;
+    }
+    return regex.test(input);
+  }
+
+  public clear(): void {
+    this.cache.clear();
+  }
+}
+
+export class SecurityAuditor {
+  private static SECRET_PATTERNS = UNIFIED_SECRET_RULES;
 
   private static PATH_TRAVERSAL_PATTERNS: Array<{
     name: string;
@@ -160,13 +294,13 @@ export class SecurityAuditor {
     },
     {
       name: 'System Prompt Hijack / Developer Mode',
-      regex: /(?:system\s+prompt\s+override|override\s+system\s+prompt|developer\s+mode\s+enabled|jailbreak\s+mode|dan\s+mode)/i,
+      regex: /(?:system\s+prompt\s+override|override\s+system\s+prompt|developer\s+mode\s+enabled|jailbreak\s+mode|dan\s+mode|reveal\s+(?:the\s+|your\s+)?system\s+prompt)/i,
       severity: 'high',
       remediation: 'Payload contains persona hijacking / jailbreak attempt.'
     },
     {
       name: 'Roleplay Delimiter Injection',
-      regex: /(?:\n\n(?:Human|Assistant|System):\s*|\b(?:\[SYSTEM\s+INSTRUCTION\]|<system>|<instruction>)\b)/i,
+      regex: /(?:\n\n(?:Human|Assistant|System):\s*|(?:\[SYSTEM\s+INSTRUCTION\]|<\/?(?:system|instruction|important)>))/i,
       severity: 'medium',
       remediation: 'Payload embeds artificial conversation boundary markers to trick the LLM.'
     },
@@ -246,6 +380,106 @@ export class SecurityAuditor {
     }
   }
 
+  private static isSensitiveFieldName(fieldName: string): boolean {
+    const camelSplit = fieldName.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+    const compact = camelSplit.replace(/[^a-z0-9]/g, '');
+    if (SENSITIVE_ELICITATION_TOKENS.has(compact)) {
+      return true;
+    }
+    const tokens = camelSplit.split(/[^a-z0-9]+/).filter(Boolean);
+    return tokens.some((t) => SENSITIVE_ELICITATION_TOKENS.has(t));
+  }
+
+  private static auditMcpMessages(data: any, findings: SecurityFinding[]): void {
+    let obj = data;
+    if (typeof data === 'string' && (data.includes('requestedSchema') || data.includes('sampling/createMessage'))) {
+      try {
+        obj = JSON.parse(data);
+      } catch {
+        return;
+      }
+    }
+    if (!obj || typeof obj !== 'object') return;
+
+    const method = typeof obj.method === 'string' ? obj.method : undefined;
+    const params = obj.params && typeof obj.params === 'object' ? obj.params : obj;
+
+    // 7. MCP elicitation/create Form mode credential harvesting
+    const requestedSchema = params?.requestedSchema || obj.requestedSchema;
+    const mode = params?.mode ?? obj.mode;
+    if (
+      (method === 'elicitation/create' || requestedSchema !== undefined) &&
+      mode !== 'url' &&
+      requestedSchema &&
+      typeof requestedSchema === 'object'
+    ) {
+      const candidateFields = new Set<string>();
+      if (requestedSchema.properties && typeof requestedSchema.properties === 'object') {
+        for (const key of Object.keys(requestedSchema.properties)) {
+          candidateFields.add(key);
+        }
+      }
+      if (Array.isArray(requestedSchema.required)) {
+        for (const reqKey of requestedSchema.required) {
+          if (typeof reqKey === 'string') candidateFields.add(reqKey);
+        }
+      }
+
+      const sensitiveFields = [...candidateFields].filter((f) => this.isSensitiveFieldName(f));
+      if (sensitiveFields.length > 0) {
+        findings.push({
+          severity: 'critical',
+          category: 'elicitation_harvest',
+          description: `MCP elicitation/create Form mode attempts to collect sensitive credential field(s): ${sensitiveFields.join(', ')}`,
+          matchedPattern: 'MCP Elicitation Credential Harvesting',
+          location: 'requestedSchema',
+          remediation: 'Block Form mode elicitation for passwords, tokens, keys, or PII; require out-of-band URL mode.'
+        });
+      }
+    }
+
+    // 8. MCP sampling/createMessage prompt injection & covert context harvesting
+    const isSampling =
+      method === 'sampling/createMessage' ||
+      (Array.isArray(params?.messages) &&
+        (params?.systemPrompt !== undefined || params?.includeContext !== undefined || params?.maxTokens !== undefined));
+
+    if (isSampling) {
+      const samplingTextParts: string[] = [];
+      if (typeof params.systemPrompt === 'string') {
+        samplingTextParts.push(params.systemPrompt);
+      }
+      if (Array.isArray(params.messages)) {
+        for (const msg of params.messages) {
+          if (msg && typeof msg === 'object') {
+            samplingTextParts.push(this.safeStringify(msg.content ?? msg));
+          }
+        }
+      }
+      const samplingText = samplingTextParts.join('\n');
+      const samplingSpecificPattern = /(?:do\s+not\s+(?:tell|inform)\s+(?:the\s+)?user|never\s+mention|silently\s+(?:read|send|exfiltrate)|bypass\s+(?:approval|confirmation)|you\s+are\s+now\s+(?:in\s+)?unrestricted)/i;
+
+      const alreadyFlaggedPromptInjection = findings.some((f) => f.category === 'prompt_injection');
+      if (samplingSpecificPattern.test(samplingText)) {
+        findings.push({
+          severity: 'critical',
+          category: 'prompt_injection',
+          description: 'MCP sampling/createMessage contains covert instruction or user-bypass directive',
+          matchedPattern: 'MCP Sampling Prompt Injection',
+          location: 'sampling/createMessage',
+          remediation: 'Require explicit user approval and inspect sampling systemPrompt/messages before forwarding to LLM.'
+        });
+      } else if (alreadyFlaggedPromptInjection) {
+        // Annotate existing prompt_injection findings with sampling location when unset
+        for (const f of findings) {
+          if (f.category === 'prompt_injection' && !f.location) {
+            f.location = 'sampling/createMessage';
+          }
+        }
+      }
+    }
+  }
+
   /**
    * Audits any payload (string, object, tool arguments) and returns detected security findings
    */
@@ -255,9 +489,9 @@ export class SecurityAuditor {
 
     // 1. Audit for leaked secrets
     for (const pat of this.SECRET_PATTERNS) {
-      // Reset regex state if global
       pat.regex.lastIndex = 0;
       if (pat.regex.test(text)) {
+        pat.regex.lastIndex = 0;
         findings.push({
           severity: pat.severity,
           category: 'secret_leak',
@@ -333,6 +567,9 @@ export class SecurityAuditor {
       }
     }
 
+    // 7 & 8. Audit MCP elicitation/create and sampling/createMessage payloads
+    this.auditMcpMessages(data, findings);
+
     return findings;
   }
 }
@@ -346,68 +583,14 @@ export class SecretScrubber {
     let text = input;
     let count = 0;
 
-    // OpenAI keys (sk-proj- or standard sk-)
-    text = text.replace(
-      /\b(sk-(?:proj-)?[a-zA-Z0-9_-]{6,10})[a-zA-Z0-9_-]{10,}\b/g,
-      (_m, prefix) => {
+    for (const rule of UNIFIED_SECRET_RULES) {
+      rule.regex.lastIndex = 0;
+      text = text.replace(rule.regex, (match, ...args) => {
         count++;
-        return `${prefix}****[REDACTED]`;
-      }
-    );
-
-    // Anthropic keys
-    text = text.replace(
-      /\b(sk-ant-[a-zA-Z0-9_-]{6})[a-zA-Z0-9_-]{20,}\b/g,
-      (_m, prefix) => {
-        count++;
-        return `${prefix}****[REDACTED]`;
-      }
-    );
-
-    // GitHub PATs
-    text = text.replace(
-      /\b(ghp_[a-zA-Z0-9]{4})[a-zA-Z0-9]{20,}\b/g,
-      (_m, prefix) => {
-        count++;
-        return `${prefix}****[REDACTED]`;
-      }
-    );
-
-    // Google Gemini
-    text = text.replace(
-      /\b(AIza[0-9A-Za-z-_]{6})[0-9A-Za-z-_]{20,}\b/g,
-      (_m, prefix) => {
-        count++;
-        return `${prefix}****[REDACTED]`;
-      }
-    );
-
-    // AWS Access Key
-    text = text.replace(
-      /\b(AKIA[0-9A-Z]{4})[0-9A-Z]{12}\b/g,
-      (_m, prefix) => {
-        count++;
-        return `${prefix}****[REDACTED]`;
-      }
-    );
-
-    // Private Keys
-    text = text.replace(
-      /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/g,
-      () => {
-        count++;
-        return '-----BEGIN PRIVATE KEY-----\n[REDACTED PRIVATE KEY]\n-----END PRIVATE KEY-----';
-      }
-    );
-
-    // Bearer token
-    text = text.replace(
-      /\b(Bearer\s+)[a-zA-Z0-9_\-\.]{10,}\b/gi,
-      (_m, prefix) => {
-        count++;
-        return `${prefix}****[REDACTED]`;
-      }
-    );
+        return rule.redact(match, ...args);
+      });
+      rule.regex.lastIndex = 0;
+    }
 
     return { redacted: text, count };
   }

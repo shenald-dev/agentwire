@@ -6,6 +6,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { BreakpointRule, BreakpointHit, WireEvent } from '../types.js';
+import { SafeRegexCache, SecurityAuditor } from './security.js';
 
 export interface PendingPause {
   hitId: string;
@@ -13,14 +14,18 @@ export interface PendingPause {
   event: WireEvent;
   resolve: (action: { action: 'continue' | 'modify' | 'abort'; payload?: any }) => void;
   createdAt: number;
+  timeoutHandle?: ReturnType<typeof setTimeout>;
 }
 
 export class BreakpointEngine extends EventEmitter {
   private rules: Map<string, BreakpointRule> = new Map();
   private pendingPauses: Map<string, PendingPause> = new Map();
+  private regexCache = new SafeRegexCache(256, 512);
+  private pauseTimeoutMs: number;
 
-  constructor(initialRules: BreakpointRule[] = []) {
+  constructor(initialRules: BreakpointRule[] = [], pauseTimeoutMs = 300_000) {
     super();
+    this.pauseTimeoutMs = pauseTimeoutMs;
     for (const rule of initialRules) {
       this.addRule(rule);
     }
@@ -87,14 +92,9 @@ export class BreakpointEngine extends EventEmitter {
         }
 
         case 'tool_arg_regex': {
-          const argsStr = JSON.stringify(event.payload?.args || event.payload?.arguments || event.payload || {});
-          try {
-            const regex = new RegExp(rule.pattern, 'i');
-            if (regex.test(argsStr)) {
-              matched = true;
-            }
-          } catch {
-            // Invalid regex ignored
+          const argsStr = SecurityAuditor.safeStringify(event.payload?.args || event.payload?.arguments || event.payload || {});
+          if (this.regexCache.test(rule.pattern, argsStr, 'i')) {
+            matched = true;
           }
           break;
         }
@@ -162,15 +162,55 @@ export class BreakpointEngine extends EventEmitter {
           break;
         }
 
+        case 'tool_poisoning': {
+          if (
+            event.kind === 'tool_poisoning' ||
+            event.toolPinAlerts?.some((a) => a.alertType === 'tool_poisoning') ||
+            event.securityFindings?.some((f) => /poison/i.test(f.matchedPattern) || /poison/i.test(f.description))
+          ) {
+            matched = true;
+          }
+          break;
+        }
+
+        case 'rug_pull': {
+          if (
+            event.kind === 'rug_pull' ||
+            event.toolPinAlerts?.some((a) => a.alertType === 'rug_pull')
+          ) {
+            matched = true;
+          }
+          break;
+        }
+
+        case 'elicitation_harvest': {
+          if (
+            event.securityFindings?.some((f) => f.category === 'elicitation_harvest') ||
+            (event.kind === 'elicitation_request' &&
+              !event.audited &&
+              SecurityAuditor.audit(event.payload).some((f) => f.category === 'elicitation_harvest'))
+          ) {
+            matched = true;
+          }
+          break;
+        }
+
+        case 'kv_cache_break': {
+          if (
+            event.kind === 'kv_cache_break' ||
+            (event.kvCacheAnalysis !== undefined &&
+              event.kvCacheAnalysis.breakCause !== 'first_turn' &&
+              event.kvCacheAnalysis.breakCause !== 'clean_extension')
+          ) {
+            matched = true;
+          }
+          break;
+        }
+
         case 'custom_filter': {
-          try {
-            const regex = new RegExp(rule.pattern, 'i');
-            const fullStr = JSON.stringify(event);
-            if (regex.test(fullStr)) {
-              matched = true;
-            }
-          } catch {
-            // Ignore
+          const fullStr = SecurityAuditor.safeStringify(event);
+          if (this.regexCache.test(rule.pattern, fullStr, 'i')) {
+            matched = true;
           }
           break;
         }
@@ -209,7 +249,7 @@ export class BreakpointEngine extends EventEmitter {
   }
 
   /**
-   * Holds execution for a matching pause rule until resume() is called
+   * Holds execution for a matching pause rule until resume() is called or timeout/dispose occurs
    */
   private async pauseOnRule(
     rule: BreakpointRule,
@@ -234,13 +274,29 @@ export class BreakpointEngine extends EventEmitter {
 
     const outcome = await new Promise<{ action: 'continue' | 'modify' | 'abort'; payload?: any }>(
       (resolve) => {
-        this.pendingPauses.set(hitId, {
+        const pending: PendingPause = {
           hitId,
           rule,
           event,
           resolve,
           createdAt: Date.now()
-        });
+        };
+
+        if (this.pauseTimeoutMs > 0) {
+          const timer = setTimeout(() => {
+            if (!this.pendingPauses.has(hitId)) return;
+            this.pendingPauses.delete(hitId);
+            event.paused = false;
+            this.emit('timeout', { hitId, rule, event });
+            resolve({ action: 'abort' });
+          }, this.pauseTimeoutMs);
+          if (typeof timer.unref === 'function') {
+            timer.unref();
+          }
+          pending.timeoutHandle = timer;
+        }
+
+        this.pendingPauses.set(hitId, pending);
       }
     );
 
@@ -272,6 +328,9 @@ export class BreakpointEngine extends EventEmitter {
     const pending = this.pendingPauses.get(hitId);
     if (!pending) return false;
 
+    if (pending.timeoutHandle) {
+      clearTimeout(pending.timeoutHandle);
+    }
     this.pendingPauses.delete(hitId);
     pending.resolve({ action, payload: modifiedPayload });
     this.emit('resumed', { hitId, action, modifiedPayload });
@@ -295,5 +354,22 @@ export class BreakpointEngine extends EventEmitter {
    */
   public getPendingPauses(): PendingPause[] {
     return Array.from(this.pendingPauses.values());
+  }
+
+  /**
+   * Aborts all pending pauses, clears timers and caches, and detaches listeners
+   */
+  public dispose(): void {
+    for (const pending of this.pendingPauses.values()) {
+      if (pending.timeoutHandle) {
+        clearTimeout(pending.timeoutHandle);
+      }
+      pending.event.paused = false;
+      pending.resolve({ action: 'abort' });
+    }
+    this.pendingPauses.clear();
+    this.regexCache.clear();
+    this.emit('disposed');
+    this.removeAllListeners();
   }
 }

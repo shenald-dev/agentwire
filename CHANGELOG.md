@@ -5,14 +5,58 @@ All notable changes to **`agentwire`** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0] - 2026-12-03
+
+### Added
+- **MCP 2025/2026 Protocol Support (`HttpProxy` & `McpProxy`)**:
+  - Streamable HTTP (`/mcp`) transport with `POST /mcp` (JSON and SSE streaming), `DELETE /mcp` session teardown, `Mcp-Session-Id`, and `MCP-Protocol-Version` headers (`2024-11-05`, `2025-03-26`, `2025-06-18`).
+  - JSON-RPC 2.0 batch request/response array handling and W3C `_meta.traceparent` propagation.
+  - Inspection and security auditing for `sampling/createMessage`, `elicitation/create`, and `tasks/*` methods.
+- **MCP Supply-Chain Pinning (`ToolPinStore` & `agentwire pins`)**:
+  - Deterministic sorted-key SHA-256 pinning for `tools/list` and `prompts/list` definitions with persistent JSON pin files (`--pin-file`) and `--strict-pins` quarantine mode.
+  - Real-time detection for `tool_poisoning`, `rug_pull`, `schema_drift`, `new_tool`, and `removed_tool`.
+- **KV-Cache Prefix Attribution (`KvCacheAnalyzer`)**:
+  - Multi-turn prompt canonicalization and longest-common-prefix diffing classifying `first_turn`, `clean_extension`, `system_prompt_changed`, `tools_mutated`, `volatile_prefix`, and `history_rewritten` breaks with `wastedTokensEst` and `wastedCostUsdEst`.
+- **Causal Execution DAG & Non-Destructive Branching (`CausalDagAnalyzer` & `WireSession`)**:
+  - Hash-indexed O(n) causal graph construction (`rpc_pair`, `tool_provenance`, `caused_error`, `branch_fork`, `next_step`), critical path duration (`criticalPathMs`), and automated `rootCauses` identification (`agentwire dag`).
+  - Non-destructive `WireSession.branchFromStep()` and `switchBranch()` preserving all parallel trajectory branches across `exportJson` / `importJson`.
+- **OpenTelemetry GenAI Exporter (`OtlpExporter` & `report --format otlp`)**:
+  - Standard `OTLP/JSON` (`resourceSpans` / `scopeSpans` / `spans`) export with OpenTelemetry GenAI semantic attributes, optional `SecretScrubber` redaction, and `pushOtlpTraces()` / `--otlp-endpoint` HTTP export.
+- **Deterministic Shadow Replay (`ReplayEngine` & `agentwire replay`)**:
+  - Re-drives recorded `tools/call` trajectories against stdio MCP commands or Streamable HTTP `/mcp` endpoints, reporting `match`, `schema_drift`, `value_diff`, `error`, and `timeout` statuses plus p50 latency comparisons.
+- **Self-Debugging MCP Server (`AgentwireMcpServer` & `agentwire serve-mcp`)**:
+  - Stdio JSON-RPC 2.0 MCP server exposing 7 diagnostic tools: `agentwire_inspect_session`, `agentwire_get_causal_dag`, `agentwire_get_kv_cache_analysis`, `agentwire_get_tool_pins`, `agentwire_eval_session`, `agentwire_diff_sessions`, and `agentwire_export_otlp`.
+- **Expanded Model Pricing & Telemetry**:
+  - Updated pricing catalog and OpenAI/Anthropic/Gemini cache-read/write and reasoning token accounting, plus Web UI model-aware cost and context-window gauges.
+- **v1.0 Test & Benchmark Coverage**:
+  - Added 20 new v1.0 unit and integration tests across `tests/v1-security-pinning.test.js`, `tests/v1-kv-dag-otlp.test.js`, `tests/v1-protocol-replay.test.js`, and `tests/v1-server-cli.test.js` (69/69 passing) and 6 new v1.0 benchmarks in `benchmarks/performance.bench.js`.
+
+### Changed
+- **Unified `SecurityAuditor` & `SecretScrubber`**:
+  - Consolidated secret patterns across backend and DevTools UI (`sk-`, `sk-ant-`, `AIza`, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`/`github_pat_`, `hf_`, `xox[baprs]-`, `AKIA`, `pk_live_`/`rk_live_`, Bearer tokens, JWTs, and PEM private keys).
+  - Added detection for `elicitation/create` credential-harvesting forms and `sampling/createMessage` prompt injection.
+- **Enhanced `LoopDetector`**:
+  - Added Jaccard similarity-based `fuzzy_repeat` (`>=75%`) detection and monotonic `parametric_loop` detection (e.g., incrementing `offset`/`page` parameters).
+- **Hardened `WebServer` Defaults**:
+  - Default bind host changed to `127.0.0.1` (`--host`), added `--auth-token` (`Authorization: Bearer` / `X-Agentwire-Token`) enforcement on mutation endpoints, `maxBodyBytes` (`413`) enforcement, and malformed JSON (`400`) validation.
+  - Added REST endpoints for `/api/dag`, `/api/pins`, `/api/kv-cache`, `/api/otlp`, `/api/branches`, and `POST /api/branches/switch`.
+
+### Optimized
+- **O(n) Exporters & Generators**:
+  - Rewrote `exportToHar` and `TestGenerator.generate` to pair out-of-order `rpcId` events via O(n) hash maps instead of O(n²) nested scans.
+  - Eliminated duplicate security/loop audits inside `TrajectoryEvaluator` when `event.audited` is already recorded.
+- **O(n) DevTools Dashboard (`public/index.html`)**:
+  - Replaced full-list DOM rebuilds with incremental SSE card appends (`cardElementsByIndex`), incremental token totals, precomputed lowercase `_searchText`, debounced search/evaluation refreshes, and O(1) selection state toggling.
+  - Added v1.0 inspector views for Branch Tree switching, Tool-Pin / Rug-Pull alerts, KV-Cache prefix health, Causal DAG critical path & root causes, and 1-click OTLP download.
 
 ### Fixed
-- Fixed OpenAI legacy secret key detection regex in `SecurityAuditor` (missing closing quantifier brace).
-- Fixed `McpProxy` step-through mode (`--step`) deadlocking on an isolated `BreakpointEngine` instead of pausing/resuming through the active engine, and added child process `error` event handling.
+- Fixed OpenAI legacy secret key detection regex in `SecurityAuditor` (missing closing quantifier brace) and guarded cached regex rules against ReDoS.
+- Fixed `McpProxy` step-through mode (`--step`) deadlocking on an isolated `BreakpointEngine`, added serialized message queue ordering, child process `error` handling, and `dispose()` cleanup across `McpProxy` and `BreakpointEngine`.
 - Added circular reference protection to `LoopDetector.canonicalize` and guarded period-4 oscillation checks against identical repeats.
 - Hardened `WebServer` static file path containment using URI decoding and `path.relative` checks to block URL-encoded traversal and sibling directory prefix bypasses, plus malformed URL/stream error guards.
-- Prevented unbounded response body buffering for SSE streams in `HttpProxy` and added client request error handling.
+- Prevented unbounded response body buffering for SSE streams in `HttpProxy`, preserved upstream query strings, and added `maxBodyBytes` (`413`), `upstreamTimeoutMs` (`504`), and client request error handling.
+
+---
 
 ## [0.3.0] - 2026-11-19
 

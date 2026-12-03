@@ -11,7 +11,46 @@ export interface TestGeneratorOptions {
   testName?: string;
 }
 
+interface IndexedResult {
+  index: number;
+  event: WireEvent;
+}
+
+interface QueueBucket {
+  head: number;
+  items: IndexedResult[];
+}
+
 export class TestGenerator {
+  private static getRpcKey(ev: WireEvent): string | undefined {
+    const raw = ev.rpcId ?? ev.payload?.id ?? ev.metadata?.rpcId;
+    return raw !== undefined && raw !== null ? String(raw) : undefined;
+  }
+
+  private static getToolName(ev: WireEvent): string | undefined {
+    const raw = ev.payload?.tool || ev.payload?.name || ev.payload?.params?.name || ev.metadata?.toolName;
+    return typeof raw === 'string' && raw.length > 0 ? raw : undefined;
+  }
+
+  private static dequeueNextResult(
+    bucket: QueueBucket | undefined,
+    minIndex: number,
+    usedResultIndices: Set<number>
+  ): WireEvent | undefined {
+    if (!bucket) return undefined;
+    while (bucket.head < bucket.items.length) {
+      const candidate = bucket.items[bucket.head];
+      if (usedResultIndices.has(candidate.index) || candidate.index <= minIndex) {
+        bucket.head++;
+        continue;
+      }
+      bucket.head++;
+      usedResultIndices.add(candidate.index);
+      return candidate.event;
+    }
+    return undefined;
+  }
+
   public static generate(
     session: SerializedSession,
     options: TestGeneratorOptions = {}
@@ -20,7 +59,7 @@ export class TestGenerator {
     const testTitle = options.testName || `Reproduction: ${session.agentName || session.sessionId}`;
     const events = session.events || [];
 
-    // Pair up tool calls and tool results
+    // Pair up tool calls and tool results in O(n) via rpcId Map + toolName/unnamed FIFO queues
     const toolInteractions: Array<{
       step: number;
       tool: string;
@@ -29,23 +68,53 @@ export class TestGenerator {
       isError: boolean;
     }> = [];
 
+    const resultsByRpcId = new Map<string, QueueBucket>();
+    const resultsByToolName = new Map<string, QueueBucket>();
+    const unnamedResults: QueueBucket = { head: 0, items: [] };
     const usedResultIndices = new Set<number>();
+
+    const pushBucket = (map: Map<string, QueueBucket>, key: string, item: IndexedResult) => {
+      let bucket = map.get(key);
+      if (!bucket) {
+        bucket = { head: 0, items: [] };
+        map.set(key, bucket);
+      }
+      bucket.items.push(item);
+    };
+
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (ev.kind !== 'tool_result') continue;
+
+      const item: IndexedResult = { index: i, event: ev };
+      const rpcKey = this.getRpcKey(ev);
+      if (rpcKey !== undefined) {
+        pushBucket(resultsByRpcId, rpcKey, item);
+        continue;
+      }
+
+      const resultToolName = this.getToolName(ev);
+      if (resultToolName) {
+        pushBucket(resultsByToolName, resultToolName, item);
+      } else {
+        unnamedResults.items.push(item);
+      }
+    }
 
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
       if (ev.kind === 'tool_call') {
-        const toolName = ev.payload?.tool || ev.payload?.name || 'unknown_tool';
-        const args = ev.payload?.arguments || ev.payload?.args || {};
+        const toolName = this.getToolName(ev) || 'unknown_tool';
+        const args = ev.payload?.arguments || ev.payload?.args || ev.payload?.params?.arguments || {};
+        const rpcKey = this.getRpcKey(ev);
 
-        // Find next unused matching tool_result
-        let nextResult: WireEvent | undefined;
-        for (let j = i + 1; j < events.length; j++) {
-          if (events[j].kind === 'tool_result' && !usedResultIndices.has(j)) {
-            usedResultIndices.add(j);
-            nextResult = events[j];
-            break;
-          }
-        }
+        const nextResult =
+          (rpcKey !== undefined
+            ? this.dequeueNextResult(resultsByRpcId.get(rpcKey), i, usedResultIndices)
+            : undefined) ||
+          this.dequeueNextResult(resultsByToolName.get(toolName), i, usedResultIndices) ||
+          this.dequeueNextResult(unnamedResults, i, usedResultIndices);
+
         const resPayload = nextResult?.payload || { content: [{ type: 'text', text: 'ok' }] };
         const isError = Boolean(nextResult?.payload?.isError || ev.payload?.isError);
 
