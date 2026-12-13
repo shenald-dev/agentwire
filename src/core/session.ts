@@ -32,6 +32,7 @@ import { ToolPinStore } from './tool-pin-store.js';
 import { KvCacheAnalyzer } from './kv-cache-analyzer.js';
 import { CausalDagAnalyzer } from './causal-dag.js';
 import { FlightRecorder } from './flight-recorder.js';
+import { PolicyFirewall } from './policy-firewall.js';
 
 export interface SessionEvents {
   event: (event: WireEvent) => void;
@@ -92,6 +93,18 @@ export class WireSession extends EventEmitter {
       walPath: options?.walPath,
       createdAt: this.createdAt
     });
+    if (
+      options?.policyRules !== undefined ||
+      options?.policyDefaultEffect !== undefined ||
+      options?.policyHmacSecret !== undefined
+    ) {
+      const firewall = new PolicyFirewall({
+        rules: options.policyRules,
+        defaultEffect: options.policyDefaultEffect,
+        hmacSecret: options.policyHmacSecret
+      });
+      this.setPolicyEvaluator((ctx) => firewall.evaluate(ctx));
+    }
   }
 
   private recalculateTotals(): void {

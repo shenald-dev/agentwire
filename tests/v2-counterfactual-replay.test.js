@@ -385,3 +385,46 @@ test('exportToOtlpJson: GenAI 2026 attributes (gen_ai.operation.name, gen_ai.pro
   const serialized = JSON.stringify(withContent);
   assert.ok(!serialized.includes('sk-proj-1234567890abcdef1234567890abcdef12345678'));
 });
+
+test('ReplayEngine.replayCounterfactual: policyRuleOverride supports glob resourcePattern and numeric_bounds', async () => {
+  const session = new WireSession('Glob Counterfactual Baseline');
+  session.recordEvent('prompt_turn', 'user', 'User prompt', { prompt: 'Query rows' });
+  session.recordEvent(
+    'tool_call',
+    'agent',
+    'Call query_db',
+    { tool: 'query_db', arguments: { limit: 500 } },
+    { rpcId: 'rpc_q1', mcpMethod: 'tools/call' }
+  );
+  session.recordEvent(
+    'tool_result',
+    'tool',
+    'Result query_db',
+    { content: [{ type: 'text', text: '500 rows' }] },
+    { rpcId: 'rpc_q1', mcpMethod: 'tools/call' }
+  );
+
+  const engine = new ReplayEngine();
+  const res = await engine.replayCounterfactual(session, {
+    forkStepIndex: 0,
+    mutation: {
+      policyRuleOverride: [
+        {
+          id: 'cf-glob-bounds',
+          enabled: true,
+          effect: 'deny',
+          actions: ['tools/call'],
+          resourcePattern: '*_db',
+          argGuards: [{ check: 'numeric_bounds', field: 'limit', min: 1, max: 100 }],
+          priority: 100
+        }
+      ]
+    }
+  });
+
+  const events = session.getEvents();
+  const blocked = events.find((e) => e.kind === 'policy_decision');
+  assert.ok(blocked, 'Expected glob resourcePattern *_db and numeric_bounds to block counterfactual tool_call');
+  assert.strictEqual(blocked.payload.effect, 'deny');
+  assert.ok(res.diffSummary.length > 0);
+});

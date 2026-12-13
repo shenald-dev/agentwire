@@ -5,6 +5,13 @@ All notable changes to **`agentwire`** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Wired `SessionOptions.policyRules`, `policyDefaultEffect`, and `policyHmacSecret` in the `WireSession` constructor to automatically initialize and attach a `PolicyFirewall` evaluator.
+- Updated `ReplayEngine.replayCounterfactual` policy overrides to evaluate via `PolicyFirewall`, fixing glob `resourcePattern` handling (avoiding `RegExp` syntax crashes on patterns like `*_db`) and aligning `argGuards`, `principals`, and `maxCostUsd` checks with runtime policy enforcement.
+- Corrected `README.md` REST endpoint paths (`/api/branch`, `/api/resume`), counterfactual request body fields (`forkStepIndex`, `mutation`), MCP tool parameter documentation, and test count.
+
 ## [2.0.0] - 2026-12-03
 
 ### Added

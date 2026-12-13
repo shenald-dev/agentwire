@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PolicyFirewall,
+  WireSession,
   generateSigningKeyPair,
   signToolDefinition,
   verifyToolSignature
@@ -253,4 +254,40 @@ test('ETDI Ed25519 signToolDefinition & verifyToolSignature: valid, tampered, an
   // Wrong public key
   const wrongKeyRes = verifyToolSignature(tool, signed.signature, kp2.publicKey);
   assert.strictEqual(wrongKeyRes.valid, false);
+});
+
+test('WireSession: constructor policyRules, policyDefaultEffect, and policyHmacSecret auto-attach PolicyFirewall', () => {
+  const hmacSecret = 'session-option-secret';
+  const session = new WireSession('Policy Options Session', undefined, {
+    policyDefaultEffect: 'deny',
+    policyHmacSecret: hmacSecret,
+    policyRules: [
+      {
+        id: 'allow-safe-read',
+        enabled: true,
+        effect: 'allow',
+        actions: ['tools/call'],
+        resourcePattern: 'read_*',
+        priority: 50
+      }
+    ]
+  });
+
+  const allowedEv = session.recordEvent('tool_call', 'agent', 'Read file', {
+    tool: 'read_file',
+    arguments: { path: 'README.md' }
+  });
+  assert.strictEqual(allowedEv.policyDecision?.allowed, true);
+  assert.strictEqual(allowedEv.policyDecision?.ruleId, 'allow-safe-read');
+
+  const deniedEv = session.recordEvent('tool_call', 'agent', 'Write file', {
+    tool: 'write_file',
+    arguments: { path: 'README.md' }
+  });
+  assert.strictEqual(deniedEv.policyDecision?.allowed, false);
+  assert.strictEqual(deniedEv.policyDecision?.effect, 'deny');
+
+  const receipts = session.getPolicyReceipts();
+  assert.strictEqual(receipts.length, 2);
+  assert.strictEqual(PolicyFirewall.verifyReceiptChain(receipts, hmacSecret).valid, true);
 });

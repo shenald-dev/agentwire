@@ -11,7 +11,6 @@ import { performance } from 'node:perf_hooks';
 import {
   CounterfactualMutation,
   CounterfactualResult,
-  PolicyRule,
   ReplayReport,
   ReplayStepResult,
   SerializedSession,
@@ -19,6 +18,7 @@ import {
 } from '../types.js';
 import { WireSession } from './session.js';
 import { TrajectoryDiff } from './diff-engine.js';
+import { PolicyFirewall } from './policy-firewall.js';
 
 export interface ReplayEngineOptions {
   timeoutMs?: number;
@@ -956,51 +956,37 @@ export class ReplayEngine {
     const overriddenByRpcId = new Map<string, unknown>();
     const overriddenByToolName = new Map<string, unknown[]>();
 
+    const overrideFirewall =
+      mutation.policyRuleOverride && mutation.policyRuleOverride.length > 0
+        ? new PolicyFirewall({
+            rules: mutation.policyRuleOverride,
+            defaultEffect: 'allow'
+          })
+        : null;
+
     const evaluatePolicyOverride = (
       toolName: string,
-      args: Record<string, unknown>
-    ): { allowed: boolean; rule?: PolicyRule; reason?: string } => {
-      const rules = mutation.policyRuleOverride;
-      if (!rules || rules.length === 0) return { allowed: true };
-      const sorted = [...rules]
-        .filter((r) => r.enabled !== false)
-        .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
-
-      for (const rule of sorted) {
-        const actionMatch = rule.actions.some(
-          (a) => a === '*' || a === 'tools/call' || a === 'tools/*'
-        );
-        if (!actionMatch) continue;
-
-        if (rule.resourcePattern) {
-          const re = new RegExp(rule.resourcePattern, 'i');
-          if (!re.test(toolName)) continue;
-        }
-
-        if (rule.argGuards && rule.argGuards.length > 0) {
-          const argsStr = JSON.stringify(args);
-          const guardMatched = rule.argGuards.some((g) => {
-            if (g.check === 'path_traversal') return /\.\.[\\/]/.test(argsStr);
-            if (g.check === 'ssrf') return /169\.254\.169\.254|127\.0\.0\.1|localhost/i.test(argsStr);
-            if (g.check === 'command_injection') return /[;&|`$()]/.test(argsStr);
-            if (g.check === 'regex' && g.pattern) return new RegExp(g.pattern, 'i').test(argsStr);
-            return false;
-          });
-          if (!guardMatched) continue;
-        }
-
-        if (rule.effect === 'deny' || rule.effect === 'require_approval') {
-          return {
-            allowed: false,
-            rule,
-            reason: rule.description || `Counterfactual policy '${rule.id}' (${rule.effect})`
-          };
-        }
-        if (rule.effect === 'allow') {
-          return { allowed: true, rule };
-        }
+      args: Record<string, unknown>,
+      stepIndex: number
+    ): { allowed: boolean; ruleId?: string; effect?: string; reason?: string } => {
+      if (!overrideFirewall) return { allowed: true };
+      const decision = overrideFirewall.evaluate({
+        action: 'tools/call',
+        toolName,
+        resource: toolName,
+        args,
+        sessionId: wireSession.id,
+        stepIndex
+      });
+      if (decision.effect === 'deny' || decision.effect === 'require_approval') {
+        return {
+          allowed: false,
+          ruleId: decision.ruleId,
+          effect: decision.effect,
+          reason: decision.reason
+        };
       }
-      return { allowed: true };
+      return { allowed: true, ruleId: decision.ruleId, effect: decision.effect };
     };
 
     for (const ev of postForkEvents) {
@@ -1017,17 +1003,17 @@ export class ReplayEngine {
             : {};
         const rpcKey = getRpcKey(ev);
 
-        const policyCheck = evaluatePolicyOverride(toolName, args);
+        const policyCheck = evaluatePolicyOverride(toolName, args, ev.stepIndex);
         if (!policyCheck.allowed) {
           if (rpcKey !== undefined) blockedRpcIds.add(rpcKey);
           wireSession.recordEvent(
             'policy_decision',
             'system',
-            `Counterfactual blocked '${toolName}' (${policyCheck.rule?.id || 'policy'})`,
+            `Counterfactual blocked '${toolName}' (${policyCheck.ruleId || 'policy'})`,
             {
               tool: toolName,
               arguments: args,
-              effect: policyCheck.rule?.effect || 'deny',
+              effect: policyCheck.effect || 'deny',
               reason: policyCheck.reason
             },
             { ...ev.metadata, counterfactualOverride: true }

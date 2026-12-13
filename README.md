@@ -150,7 +150,7 @@ npx -y @shenald/agentwire@latest inspect session.agentwire.json
 # Fork & run a counterfactual replay via REST API (when UI/server is running on :4400)
 curl -X POST http://127.0.0.1:4400/api/branches/main/counterfactual \
   -H "Content-Type: application/json" \
-  -d '{"stepIndex": 2, "overrideArgs": {"path": "./README.md"}}'
+  -d '{"forkStepIndex": 0, "mutation": {"systemPromptOverride": "Use safe workspace paths only."}}'
 ```
 
 ### 5. OpenTelemetry GenAI 2026 Export
@@ -222,9 +222,9 @@ By default, `WebServer` binds strictly to `127.0.0.1`. When `--auth-token <token
 
 - **Live Telemetry & Analysis:** `GET /api/events` (SSE stream), `GET /api/session`, `GET /api/eval` (memoized), `GET /api/dag` (memoized)
 - **Policy & Flight Recorder:** `GET /api/policy`, `POST /api/policy/evaluate`, `GET /api/flight-recorder`
-- **CoW Time-Travel & Counterfactuals:** `GET /api/branches`, `POST /api/branches/switch`, `POST /api/session/branch`, `POST /api/branches/:id/counterfactual`
+- **CoW Time-Travel & Counterfactuals:** `GET /api/branches`, `POST /api/branches/switch`, `POST /api/branch`, `POST /api/branches/:id/counterfactual`
 - **Supply Chain, Cache & OTel:** `GET /api/pins`, `GET /api/kv-cache`, `GET /api/otlp?redact=true`
-- **Interactive Controls:** `POST /api/breakpoints`, `POST /api/mocks`, `POST /api/chaos`, `POST /api/session/resume`
+- **Interactive Controls:** `POST /api/breakpoints`, `POST /api/mocks`, `POST /api/chaos`, `POST /api/resume`
 
 ---
 
@@ -241,9 +241,9 @@ Start via `npx @shenald/agentwire serve-mcp [sessionFile]` (supports protocol ve
 | `agentwire_eval_session` | `sessionPath?` | `TrajectoryEvaluation` scorecard across Safety, Efficiency, Reliability, and Speed |
 | `agentwire_diff_sessions` | `fileA?`, `fileB` | `TrajectoryDiff` step divergence, tool shifts, token delta, and new errors |
 | `agentwire_export_otlp` | `sessionPath?`, `redact?`, `serviceName?` | OpenTelemetry GenAI 2026 `OTLP/JSON` payload (`resourceSpans`) |
-| `agentwire_policy_evaluate` | `toolName`, `arguments?`, `preset?` | `PolicyFirewall` evaluation (`allow`, `deny`, `require_approval`), `argGuards` findings, and HMAC `PolicyReceipt` |
-| `agentwire_counterfactual_replay` | `sessionPath?`, `branchId?`, `stepIndex`, `overrideArgs?` | Counterfactual CoW branch replay diff against the baseline trajectory |
-| `agentwire_goal_drift` | `sessionPath?`, `goal` | `LoopDetector.evaluateGoalDrift` score, drift classification, and Ralph loop risk |
+| `agentwire_policy_evaluate` | `action`, `toolName?`, `args?`, `rulepack?`, `rules?` | `PolicyFirewall` evaluation (`allow`, `deny`, `require_approval`), `argGuards` findings, and HMAC `PolicyReceipt` |
+| `agentwire_counterfactual_replay` | `sessionPath?`, `forkStepIndex`, `mutation?`, `switchBackToBaseline?` | Counterfactual CoW branch replay diff against the baseline trajectory |
+| `agentwire_goal_drift` | `sessionPath?` | `LoopDetector.evaluateGoalDrift` score, drift classification, and Ralph loop risk |
 
 ---
 
@@ -310,7 +310,7 @@ Measured via `npm run benchmark` ([benchmarks/performance.bench.js](benchmarks/p
 ```bash
 npm run typecheck   # tsc --noEmit (0 errors)
 npm run build       # tsc (0 errors)
-npm test            # 84/84 native node:test checks passing (69 v1 + 15 v2)
+npm test            # 86/86 native node:test checks passing
 npm run benchmark   # benchmarks/performance.bench.js
 ```
 
